@@ -165,7 +165,7 @@ function plan(args, rules, state, cfg, selected) {
   }
   if (!rows.length && live) return;
   var cache = read("cache",{});
-  market.load(rows,cache,args.indexOf("refresh") >= 0);
+  market.load(rows,cache,args.indexOf("refresh") >= 0,debug);
   save("cache",cache);
   var warnings = [], changes = [], risk = 0, net = 0, flags = 0, skipped = 0, up = 0;
   var history = read("observations",{});

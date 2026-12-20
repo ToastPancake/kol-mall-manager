@@ -22,34 +22,45 @@ function quote(days) {
     volume:volume, at:Date.now()};
 }
 
-// Match the store links used by KoLmafia's MallSearchRequest. A bulk
-// snapshot cannot tell us which price is ours or identify the cheapest seller.
-function competitor(html, id, own) {
-  var links = /whichstore=(\d+)&searchitem=(\d+)&searchprice=(\d+)\b/g;
-  var best = Infinity, match;
-  html = String(html).replace(/&amp;/gi,"&");
-  while ((match = links.exec(html))) {
-    var seller = Number(match[1]), price = Number(match[3]);
-    if (seller > 0 && seller !== Number(own) && Number(match[2]) === id &&
-        price > 0 && price < 999999999) best = Math.min(best,price);
-  }
+// searchmall aggregates purchasable quantities by price. Remove our own
+// contribution at our current price, retaining any additional tied stock.
+function competitor(output, old, qty, limit) {
+  var own = limit > 0 ? Math.min(qty,limit) : qty;
+  var best = Infinity;
+  String(output).replace(/<br\s*\/?\s*>/gi,"\n").replace(/<[^>]*>/g,"")
+    .replace(/&nbsp;|\u00a0/g," ").split(/[\r\n]+/).forEach(function(line) {
+      var m = /^\s*([\d,]+)\s*@\s*([\d,]+)\s+meat\s*$/i.exec(line);
+      if (!m) return;
+      var count = Number(m[1].replace(/,/g,""));
+      var price = Number(m[2].replace(/,/g,""));
+      if (price === old) count -= own;
+      if (count > 0 && price > 0 && price < 999999999) best = Math.min(best,price);
+    });
   return isFinite(best) ? best : 0;
 }
 
-function search(r) {
-  var name = k.entityDecode(String(r.item));
-  var url = "mall.php?category=allitems&consumable_byme=0&weaponattribute=3" +
-    "&wearable_byme=0&nolimits=0&max_price=0&sortresultsby=price&justitems=0" +
-    "&x_cheapest=5&pudnuggler=" + k.urlEncode('"' + name + '"');
-  return competitor(k.visitUrl(url,false,true),r.id,k.myId());
+function search(r, debug) {
+  var name = String(k.entityDecode(String(r.item)));
+  if (/[;\r\n]/.test(name) || /with limit/i.test(name)) {
+    r.problem = "name cannot be searched safely";
+    return 0;
+  }
+  var result = String(k.cliExecuteOutput('searchmall "' + name + '"'));
+  var limit = k.shopLimit(r.item);
+  var price = competitor(result,r.old,r.qty,limit);
+  if (!price && !/@\s*[\d,]+\s+meat/i.test(result))
+    r.problem = "searchmall returned no readable prices";
+  if (debug && !price) k.print("searchmall " + name + " | " +
+    (result.trim().slice(0,300) || "(empty response)"),"gray");
+  return price;
 }
 
-function load(rows, cache, refresh) {
+function load(rows, cache, refresh, debug) {
   var now = Date.now();
   var pending = [];
   rows.forEach(function (r, i) {
     if (i % 25 === 0) k.print("Checking competing stores " + (i+1) + "/" + rows.length);
-    r.mall = search(r);
+    r.mall = search(r, debug);
     r.checkedAt = Date.now();
     var q = cache[r.id];
     if (refresh || !q || typeof q.price !== "number" || typeof q.volume !== "number" ||

@@ -41,7 +41,7 @@ function decide(row, rule, cfg, anchor) {
   if (rule.exclude || old >= MAX) return skip("excluded");
   if (!integer(old) || old < row.min || !integer(row.qty) || !row.qty ||
       !integer(row.min) || row.min < 100) return flag("invalid listing");
-  if (!integer(target) || target < row.min || target >= MAX) return flag("no valid competing listing");
+  if (!integer(target) || target < row.min || target >= MAX) return flag(row.problem || "no valid competing listing");
   if (!(row.age >= 0 && row.age <= 5 / 1440)) return flag("competing listing older than five minutes");
   // Work in basis points so decimal percentages round down to whole Meat reliably.
   var relative = Math.floor(target * Math.round(cfg.undercutpct * 100) / 10000);

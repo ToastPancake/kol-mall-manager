@@ -42,13 +42,16 @@ const mock = {
   refreshShop:()=>{if (++refreshes===2 && race) shop[1].old++;},
   mallPrices:()=>2000,historicalPrice:i=>shop[i.id].mall,historicalAge:()=>0,
   myHash:()=>"mock",entityDecode:s=>s,urlEncode:encodeURIComponent,
+  shopLimit:()=>0,
+  cliExecuteOutput:cmd=>{
+    const item=items.find(it=>cmd==='searchmall "'+it+'"');
+    assert.ok(item,cmd);
+    const row=shop[item.id];
+    return 'Searching for "'+item+'"...\n  '+row.qty+' @ '+row.old+' meat\n'+
+      (row.mall?'  5 @ '+(row.mall+1)+' meat\n':'');
+  },
   visitUrl:url=>{
-    if(url.startsWith("mall.php?")){
-      const item=items.find(it=>decodeURIComponent(url).includes('"'+it+'"'));
-      const rival=shop[item.id].mall;
-      return 'whichstore=123&searchitem='+item.id+'&searchprice='+shop[item.id].old+
-        (rival?' whichstore=999&searchitem='+item.id+'&searchprice='+(rival+1):'');
-    }
+    assert.ok(url.startsWith("https://pricegun.loathers.net/"));
     calls++;return fail ? "{}" : JSON.stringify(items.map(i=>({itemId:i.id,
     history:[9000,10000,11000].map(p=>({price:{__decimal__:String(p)},volume:2}))})));},
   batchOpen:()=>{},batchClose:()=>!partial,
@@ -161,13 +164,7 @@ test("relay selection updates totals and enforces the run cap",()=>{
 });
 
 test("baconstone ring stays at 46,996 against 46,997 and 46,998",()=>{
-  const links = [
-    "whichstore=123&searchitem=29&searchprice=46996",
-    "whichstore=456&searchitem=29&searchprice=46998",
-    "whichstore=789&amp;searchitem=29&amp;searchprice=46997",
-    "whichstore=999&searchitem=30&searchprice=100"
-  ].join(" ");
-  const rival=market.competitor(links,29,"123");
+  const rival=market.competitor("  1 @ 46,996 meat\n  4 @ 46,997 meat\n  3 @ 46,998 meat",46996,1,0);
   assert.equal(rival,46997);
   assert.equal(decision({old:46996,mall:rival}).status,"skip");
   assert.equal(decision({old:46997,mall:rival}).target,46996);
@@ -327,4 +324,12 @@ test("both native POSTs request relay execution instead of static JS",()=>{
     assert.match(form,/method="post" action="relay_Mallman.js"/);
     assert.equal(hidden(form,"relay"),"true");
   }
+});
+
+test("searchmall removes own stock with limits and keeps other sellers at the same price",()=>{
+  const summary="Searching...<br>  2 @ 1,500 meat<br>  1,234 @ 2,000 meat";
+  assert.equal(market.competitor(summary,1500,50,2),2000);
+  assert.equal(market.competitor(summary,1500,50,1),1500);
+  assert.equal(market.competitor(summary,1500,2,0),2000);
+  assert.equal(market.competitor("",1500,1,0),0);
 });

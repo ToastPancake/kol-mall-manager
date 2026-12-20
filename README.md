@@ -88,7 +88,7 @@ For example, `mallman set undercut=50 undercutpct=0.5` cuts the lowest competing
 | runcap | 500000 | Maximum gross reduction across approved stacks. Increases never offset this cap |
 | minchange | 1 | Ignore smaller per-copy differences in Meat |
 
-Each eligible item gets one exact-name mall search sorted by price. Mallman filters the returned store links by item ID and excludes your player ID. The default target is one Meat below the cheapest visible competing listing, never below the legal minimum. If the lowest rival is at the minimum, you can only tie it. At 46,996 against 46,997, your price stays put. Custom rules can change this target. Without a valid rival, the item is blocked. Large stores can take time to scan. The gCLI shows progress every 25 items.
+Each eligible item gets an exact-name KoLmafia searchmall query. The command groups quantities by price without seller IDs. At your price Mallman subtracts your stock, capped by your daily limit, and treats any remaining quantity as competing stock. This assumes your listing appears in the results. A missing own listing can hide a tie, and NPC offers can also appear. Use mallman debug to inspect failed searches. The default target is one Meat below the cheapest visible competing listing, never below the legal minimum. If the lowest rival is at the minimum, you can only tie it. At 46,996 against 46,997, your price stays put. Custom rules can change this target. Without a valid rival, the item is blocked. Large stores can take time to scan. The gCLI shows progress every 25 items.
 
 New preview runs through KoLmafia's command queue and reloads the saved review. It never applies prices. Both interfaces use green for increases, blue for cuts and amber for warning messages.
 
