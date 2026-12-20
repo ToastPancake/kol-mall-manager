@@ -60,8 +60,9 @@ function main() {
   k.setProperty("mallmanRelayToken",token);
   k.setProperty("mallmanRelaySettings",JSON.stringify(cfg));
   function hidden(name,value) { return '<input type="hidden" name="'+name+'" value="'+esc(value)+'">'; }
+  // KoLmafia serves raw JavaScript unless every relay request carries relay=true.
   function form(action) {
-    return '<form method="post" action="relay_Mallman.js">'+hidden("action",action)+hidden("token",token);
+    return '<form method="post" action="relay_Mallman.js">'+hidden("relay","true")+hidden("action",action)+hidden("token",token);
   }
   var h = ['<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Mallman</title><style>'+css+'</style></head><body><main>',
     '<div class="bar"><h1>Mallman</h1><a href="#settings">Pricing settings</a></div>',
@@ -89,7 +90,7 @@ function main() {
       h.push('</details>');
     }
   }
-  h.push('</section><section id="settings"><h2>Pricing settings</h2><p>Saved per character. Changes require a new preview.</p>'+'<form id="preferences" method="post" action="relay_Mallman.js" autocomplete="off" data-token="'+esc(token)+'" data-saved="'+esc(JSON.stringify(cfg))+'">'+hidden("action","save")+hidden("token",token)+'<div class="grid">');
+  h.push('</section><section id="settings"><h2>Pricing settings</h2><p>Saved per character. Changes require a new preview.</p>'+'<form id="preferences" method="post" action="relay_Mallman.js" autocomplete="off" data-token="'+esc(token)+'" data-saved="'+esc(JSON.stringify(cfg))+'">'+hidden("relay","true")+hidden("action","save")+hidden("token",token)+'<div class="grid">');
   Object.keys(fields).forEach(function(key){
     var a=fields[key];
     h.push('<label><b>'+a[0]+'</b> ('+a[1]+')<input type="number" required min="0" step="'+(key==="undercutpct"?"0.01":"1")+'" '+(a[1]==="%"?'max="100" ':'')+'name="'+key+'" value="'+cfg[key]+'"><small>'+a[2]+'</small></label>');
@@ -103,7 +104,7 @@ function main() {
     'if(last!==null){status.textContent=btn.dataset.at==="0"||btn.dataset.at===last?"No new preview saved. Check the gCLI for errors.":"Preview updated. Store prices are unchanged.";}',
     'btn.onclick=async function(){var enabled=Array.from(document.querySelectorAll("button:enabled"));enabled.forEach(b=>b.disabled=true);status.textContent="Checking competing stores… Follow progress in the gCLI.";',
     'try{var response=await fetch("/KoLmafia/submitCommand",{method:"POST",body:new URLSearchParams({cmd:"call mallman.js",pwd:btn.dataset.pwd})});',
-    'if(!response.ok)throw Error("HTTP "+response.status);await response.text();sessionStorage.setItem(key,btn.dataset.at);location.replace("relay_Mallman.js");}',
+    'if(!response.ok)throw Error("HTTP "+response.status);await response.text();sessionStorage.setItem(key,btn.dataset.at);location.replace("relay_Mallman.js?relay=true");}',
     'catch(e){status.textContent="Preview failed. Reload Mallman and check the gCLI. "+e;enabled.forEach(b=>b.disabled=false);}}})();</script>');
   h.push(
     "<script id=\"settings-script\">(function(){",
@@ -138,7 +139,7 @@ function main() {
     "      if(!response.ok)throw Error(\"HTTP \"+response.status);",
     "      await response.text();",
     "      sessionStorage.setItem(key,JSON.stringify(values));",
-    "      location.replace(\"relay_Mallman.js?check=\"+Date.now()+\"#settings\");",
+    "      location.replace(\"relay_Mallman.js?relay=true&check=\"+Date.now()+\"#settings\");",
     "    }catch(e){",
     "      status.className=\"error\";",
     "      status.textContent=\"Could not verify settings. Reload Mallman and check the gCLI. \"+e;",

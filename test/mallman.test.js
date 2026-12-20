@@ -228,7 +228,7 @@ test("new preview submits CLI command and reloads without displaying raw respons
     }
   });
   await btn.onclick();
-  assert.equal(command,"call mallman.js");assert.equal(destination,"relay_Mallman.js");
+  assert.equal(command,"call mallman.js");assert.equal(destination,"relay_Mallman.js?relay=true");
   assert.doesNotMatch(status.textContent,/raw/);assert.match(page(),/name="pick1"/);
 });
 
@@ -292,7 +292,7 @@ async function saveForm(html,edits,execute=main){
   await nodes.preferences.onsubmit({preventDefault(){prevented=true;}});
   assert.ok(prevented);
   if(!destination)return nodes["save-status"].textContent;
-  assert.match(destination,/^relay_Mallman\.js\?check=\d+#settings$/);
+  assert.match(destination,/^relay_Mallman\.js\?relay=true&check=\d+#settings$/);
   return render(page())["save-status"].textContent;
 }
 test("HTTP success without a settings write does not report success",async()=>{
@@ -318,4 +318,13 @@ test("native Save fallback validates, persists, and rejects repeat submissions",
   assert.equal(JSON.parse(files["mallman-123-settings.json"]).undercutpct,0.75);
   assert.match(page(form),/Page expired/);
   assert.equal(shop[1].old,10000);
+});
+test("both native POSTs request relay execution instead of static JS",()=>{
+  main("");
+  const forms=page().match(/<form\b[^>]*>[\s\S]*?<\/form>/g);
+  assert.equal(forms.length,2);
+  for(const form of forms) {
+    assert.match(form,/method="post" action="relay_Mallman.js"/);
+    assert.equal(hidden(form,"relay"),"true");
+  }
 });
