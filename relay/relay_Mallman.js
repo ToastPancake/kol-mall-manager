@@ -57,12 +57,13 @@ function main() {
   try { msg = act(k.formFields()); } catch (e) { error = true; msg = String(e); }
   var cfg = app.settings(), p = app.current();
   var token = String(Date.now()) + "-" + Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2);
+  k.setProperty("mallmanRelayVersion",version(p));
   k.setProperty("mallmanRelayToken",token);
   k.setProperty("mallmanRelaySettings",JSON.stringify(cfg));
   function hidden(name,value) { return '<input type="hidden" name="'+name+'" value="'+esc(value)+'">'; }
   // KoLmafia serves raw JavaScript unless every relay request carries relay=true.
   function form(action) {
-    return '<form method="post" action="relay_Mallman.js">'+hidden("relay","true")+hidden("action",action)+hidden("token",token);
+    return '<form id="selection" method="post" action="relay_Mallman.js?relay=true">'+hidden("relay","true")+hidden("action",action)+hidden("token",token);
   }
   var h = ['<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Mallman</title><style>'+css+'</style></head><body><main>',
     '<div class="bar"><h1>Mallman</h1><a href="#settings">Pricing settings</a></div>',
@@ -78,7 +79,7 @@ function main() {
         var name = esc(Item.get(c.id));
         h.push('<tr><td><input type="checkbox" class="pick" data-flag="'+(c.reason?'yes':'no')+'" name="pick'+c.id+'" value="yes" aria-label="'+name+'" data-cut="'+Math.max(0,c.old-c.target)*c.qty+'" '+(c.rejected?'':'checked')+'></td><td>'+name+'</td><td>'+num(c.qty)+'</td><td>'+num(c.old)+'</td><td>'+num(c.competitor)+'</td><td class="'+(c.old>c.target?'down':'up')+'"><b>'+num(c.target)+'</b></td><td>'+num(c.pg||"—")+'</td><td>'+num(c.volume)+'</td><td class="flag">'+esc(c.reason||"")+'</td></tr>');
       });
-      h.push('</tbody></table></div><div class="bar"><span id="summary"></span><button id="apply" disabled>Apply selected</button></div></form>',
+      h.push('</tbody></table></div><div class="bar"><span id="summary"></span><button id="apply" type="button" disabled>Apply selected</button></div></form>',
         '<script>(function(){var boxes=Array.from(document.querySelectorAll(".pick")),all=document.getElementById("all"),cap='+p.cfg.runcap+';',
         'var safe=boxes.filter(b=>b.dataset.flag!=="yes");all.disabled=!safe.length;function update(){var chosen=boxes.filter(b=>b.checked),n=chosen.length,cut=chosen.reduce((t,b)=>t+Number(b.dataset.cut),0);all.checked=safe.length>0&&safe.every(b=>b.checked);all.indeterminate=safe.some(b=>b.checked)&&!all.checked;',
         'document.getElementById("summary").textContent=n+" selected · "+cut.toLocaleString()+" Meat in cuts / "+cap.toLocaleString()+" allowed";document.getElementById("apply").disabled=!n||cut>cap;}',
@@ -90,7 +91,7 @@ function main() {
       h.push('</details>');
     }
   }
-  h.push('</section><section id="settings"><h2>Pricing settings</h2><p>Saved per character. Changes require a new preview.</p>'+'<form id="preferences" method="post" action="relay_Mallman.js" autocomplete="off" data-token="'+esc(token)+'" data-saved="'+esc(JSON.stringify(cfg))+'">'+hidden("relay","true")+hidden("action","save")+hidden("token",token)+'<div class="grid">');
+  h.push('</section><section id="settings"><h2>Pricing settings</h2><p>Saved per character. Changes require a new preview.</p>'+'<form id="preferences" method="post" action="relay_Mallman.js?relay=true" autocomplete="off" data-token="'+esc(token)+'" data-saved="'+esc(JSON.stringify(cfg))+'">'+hidden("relay","true")+hidden("action","save")+hidden("token",token)+'<div class="grid">');
   Object.keys(fields).forEach(function(key){
     var a=fields[key];
     h.push('<label><b>'+a[0]+'</b> ('+a[1]+')<input type="number" required min="0" step="'+(key==="undercutpct"?"0.01":"1")+'" '+(a[1]==="%"?'max="100" ':'')+'name="'+key+'" value="'+cfg[key]+'"><small>'+a[2]+'</small></label>');
@@ -148,7 +149,39 @@ function main() {
     "  };",
     "  button.disabled=false;",
     "})();</script>");
-  h.push("</body></html>");
+  h.splice(3,0,'<p role="status" id="apply-status" data-receipt="'+esc(k.getProperty("mallmanReceipt") || "{}")+'"></p>');
+  h.push(
+    "<script id=\"apply-script\">(function(){",
+    "  var key=\"mallmanApplyTicket\",ticket=sessionStorage.getItem(key);",
+    "  var status=document.getElementById(\"apply-status\");",
+    "  if(ticket){",
+    "    sessionStorage.removeItem(key);",
+    "    var result=JSON.parse(status.dataset.receipt);",
+    "    status.className=result.ticket===ticket&&result.ok?\"note\":\"error\";",
+    "    status.textContent=result.ticket===ticket?result.message:\"No matching confirmation. Check mallman history before retrying.\";",
+    "  }",
+    "  var form=document.getElementById(\"selection\");",
+    "  if(!form)return;",
+    "  var button=document.getElementById(\"apply\");",
+    "  form.onsubmit=function(e){e.preventDefault();};",
+    "  button.onclick=async function(){",
+    "    if(button.disabled)return;",
+    "    var mask=Array.from(form.querySelectorAll(\".pick\")).map(b=>b.checked?\"1\":\"0\").join(\"\");",
+    "    var token=form.elements.token.value;",
+    "    if(!mask.includes(\"1\")||!/^[0-9]+-[a-z0-9]+$/.test(token))return;",
+    "    document.querySelectorAll(\"button,input\").forEach(b=>b.disabled=true);",
+    "    status.textContent=\"Rechecking selected prices and verifying changes\u2026\";",
+    "    try{",
+    "      sessionStorage.setItem(key,token);",
+    "      var body=new URLSearchParams({cmd:\"call mallman.js relayapply \"+token+\" \"+mask,pwd:document.getElementById(\"preview\").dataset.pwd});",
+    "      var response=await fetch(\"/KoLmafia/submitCommand\",{method:\"POST\",body:body});",
+    "      if(!response.ok)throw Error(\"HTTP \"+response.status);",
+    "      await response.text();",
+    "      location.replace(\"relay_Mallman.js?relay=true&check=\"+Date.now());",
+    "    }catch(e){status.className=\"error\";status.textContent=\"Unconfirmed. Check mallman history before retrying. \"+e;}",
+    "  };",
+    "})();</script>");
+  h.push('</body></html>');
   k.write(h.join(""));
 }
 exports.main = main;

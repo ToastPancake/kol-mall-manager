@@ -254,6 +254,31 @@ function main(input) {
     return;
   }
   var settings = read("settings",{});
+  if (cmd === "relayapply") {
+    var ticket = args[1], mask = args[2] || "";
+    if (!ticket || ticket !== k.getProperty("mallmanRelayToken")) throw Error("Page expired.");
+    k.setProperty("mallmanRelayToken","");
+    var receipt = {ticket:ticket,ok:false,message:"Submission interrupted. Check mallman history."};
+    k.setProperty("mallmanReceipt",JSON.stringify(receipt));
+    try {
+      var preview = current();
+      requirePreview(preview);
+      var revision = preview.at + "-" + preview.changes.filter(function(c){return c.rejected;})
+        .map(function(c){return c.id;}).join("-");
+      if (revision !== k.getProperty("mallmanRelayVersion") || args.length !== 3 ||
+          !/^[01]+$/.test(mask) || mask.length !== preview.changes.length)
+        throw Error("Selection or preview changed. Preview again.");
+      var ids = preview.changes.filter(function(c,i){return mask.charAt(i)==="1";})
+        .map(function(c){return c.id;});
+      var verified = reviewed(ids,false);
+      receipt.ok = verified === ids.length;
+      receipt.message = "Verified " + verified + " of " + ids.length + " selected price changes." +
+        (receipt.ok ? "" : " Check mallman history before retrying.");
+    } catch (e) { receipt.message = String(e); }
+    k.setProperty("mallmanReceipt",JSON.stringify(receipt));
+    k.print(receipt.message,receipt.ok ? "green" : "red");
+    return;
+  }
   if (cmd === "relayset") {
     // The browser carries only numeric options and a single-use page token.
     var token = args[1], previous = policy.options(settings,[]);

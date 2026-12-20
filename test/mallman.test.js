@@ -321,7 +321,7 @@ test("both native POSTs request relay execution instead of static JS",()=>{
   const forms=page().match(/<form\b[^>]*>[\s\S]*?<\/form>/g);
   assert.equal(forms.length,2);
   for(const form of forms) {
-    assert.match(form,/method="post" action="relay_Mallman.js"/);
+    assert.match(form,/method="post" action="relay_Mallman.js\?relay=true"/);
     assert.equal(hidden(form,"relay"),"true");
   }
 });
@@ -332,4 +332,43 @@ test("searchmall removes own stock with limits and keeps other sellers at the sa
   assert.equal(market.competitor(summary,1500,50,1),1500);
   assert.equal(market.competitor(summary,1500,2,0),2000);
   assert.equal(market.competitor("",1500,1,0),0);
+});
+
+test("Apply button queues only checked rows and shows a matching verified receipt",async()=>{
+  main("");
+  const html=page(),storage=new Map();
+  let command,destination;
+  function render(markup){
+    const script=markup.match(/<script id="apply-script">([\s\S]*?)<\/script>/)[1];
+    const nodes={preview:{dataset:{pwd:"mock"}},apply:{disabled:false},
+      "apply-status":{dataset:{receipt:markup.match(/data-receipt="([^"]+)"/)[1].replaceAll("&quot;",'"')}}};
+    if(markup.includes('id="selection"'))nodes.selection={elements:{token:{value:hidden(markup,"token")}},
+      querySelectorAll:()=>[{checked:false},{checked:true}]};
+    require("node:vm").runInNewContext(script,{
+      document:{getElementById:id=>nodes[id],querySelectorAll:()=>[nodes.apply]},
+      sessionStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},
+      URLSearchParams,location:{replace:url=>destination=url},
+      fetch:async(url,opts)=>{
+        assert.equal(url,"/KoLmafia/submitCommand");
+        command=opts.body.get("cmd").slice("call mallman.js ".length);
+        main(command);return {ok:true,text:async()=>"ignored"};
+      }
+    });
+    return nodes;
+  }
+  assert.match(html,/id="apply" type="button"/);
+  await render(html).apply.onclick();
+  assert.match(destination,/relay=true/);
+  assert.equal(shop[1].old,10000);assert.equal(shop[2].old,15000);
+  assert.match(render(page())["apply-status"].textContent,/Verified 1 of 1/);
+  assert.throws(()=>main(command),/expired/);
+});
+test("queued apply reports stale selections and changed listings",()=>{
+  main("");let html=page();main("reject 1");
+  main("relayapply "+hidden(html,"token")+" 11");
+  assert.match(JSON.parse(prefs.mallmanReceipt).message,/preview changed/);
+  html=page();shop[2].mall++;
+  main("relayapply "+hidden(html,"token")+" 01");
+  assert.equal(JSON.parse(prefs.mallmanReceipt).ok,false);
+  assert.equal(shop[2].old,10000);
 });
