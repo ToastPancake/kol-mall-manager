@@ -19,7 +19,7 @@ For manual updates run `git -C "$HOME\kol-mall-manager" pull --ff-only` and repe
 
 ## Relay browser and one-time rejections
 
-Choose **Mallman** from the relay browser script dropdown. The settings form edits the same seven per-character values as the gCLI. Saving settings does not submit any prices. Review again after changing settings or rules.
+Choose **Mallman** from the relay browser script dropdown. The settings form edits the same nine per-character values as the gCLI. Saving settings does not submit any prices. Review again after changing settings or rules.
 
 Run `mallman` in the gCLI and open Mallman, or click **New preview**. Uncheck unwanted rows and click **Apply selected** to submit the rest immediately. The header checkbox toggles only unflagged rows. The summary tracks the gross cuts against the run cap. Flagged prices start unchecked. Check each one individually to approve its warning, including a per-stack warning. The run cap remains in force. Blocked items without a valid target cannot be approved. Checkbox edits apply only to this form submission and are lost on reload. Use the most recently loaded tab.
 
@@ -72,10 +72,14 @@ Include clears only the exclusion. Remove clears every rule for that item. Direc
 
 ## Safety settings
 
-Use `mallman settings` to inspect defaults and `mallman set maxdrop=20 stackcap=50000` to persist changes. Use `mallman apply maxdrop=20` for one run. Values are nonnegative integers.
+Use `mallman settings` to inspect defaults and `mallman set maxdrop=20 stackcap=50000` to persist changes. Use `mallman apply maxdrop=20` for one run. Values are nonnegative integers except for undercutpct, which accepts up to two decimal places.
+
+For example, `mallman set undercut=50 undercutpct=0.5` cuts the lowest competing price by the smaller of 50 Meat and 0.5%. At 4,000 Meat the target is 3,980. At 20,000 Meat it is 19,950. The percentage amount rounds down to whole Meat. A zero result or either setting at zero matches the rival. The legal minimum, item rules and safety checks still apply.
 
 | Setting | Default | Meaning |
 |---|---:|---|
+| undercut | 1 | Maximum per-copy undercut in Meat |
+| undercutpct | 100 | Maximum undercut as a percentage of the lowest rival price (0–100) |
 | maxdrop | 30 | Maximum percentage reduction from current price and highest listing observed today or in the prior seven UTC days |
 | discount | 25 | Maximum percentage below Pricegun for a reduction |
 | mingap | 1000 | Minimum absolute gap in Meat for each of the two percentage checks above |

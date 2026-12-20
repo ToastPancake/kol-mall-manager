@@ -233,3 +233,32 @@ test("new preview submits CLI command and reloads without displaying raw respons
   assert.equal(command,"call mallman.js");assert.equal(destination,"relay_Mallman.js");
   assert.doesNotMatch(status.textContent,/raw/);assert.match(page(),/name="pick1"/);
 });
+
+test("smaller undercut wins, relative amount rounds down and respects legal floor",()=>{
+  function target(mall, absolute=50, pct=0.5) {
+    const settings=policy.options({},["undercut="+absolute,"undercutpct="+pct]);
+    return policy.decide({old:200,qty:1,min:100,mall,age:0,pg:{price:100,volume:10}}, {},settings,0).target;
+  }
+  assert.equal(target(4000),3980);
+  assert.equal(target(20000),19950);
+  assert.equal(target(4999),4975);
+  assert.equal(target(199),199);
+  assert.equal(target(10000,50,0.29),9971);
+  assert.equal(target(120,50,100),100);
+  assert.equal(target(4000,0),4000);
+  assert.equal(target(4000,50,0),4000);
+  assert.throws(()=>policy.options({},["undercutpct=100.01"]));
+  assert.throws(()=>policy.options({},["undercutpct=0.001"]));
+  assert.throws(()=>policy.options({},["undercut=2.5"]));
+});
+test("relay saves fractional undercut and invalidates the previous review",()=>{
+  main("");const html=page();
+  assert.match(html,/step="0.01" max="100" name="undercutpct"/);
+  const saved=page({...cfg,action:"save",token:hidden(html,"token"),before:hidden(html,"before"),
+    undercut:"50",undercutpct:"0.5"});
+  assert.match(saved,/Settings saved/);
+  assert.throws(()=>main("apply reviewed"),/outdated/);
+  main("");main("apply reviewed");
+  assert.equal(shop[1].old,8956);
+  assert.equal(shop[2].old,14951);
+});

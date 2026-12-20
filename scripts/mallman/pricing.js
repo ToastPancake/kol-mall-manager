@@ -1,6 +1,6 @@
 // Pure policy. All amounts are per copy except stack and run exposure.
 var MAX = 999999999;
-var defaults = {maxdrop:30, discount:25, mingap:1000, minvolume:5,
+var defaults = {undercut:1, undercutpct:100, maxdrop:30, discount:25, mingap:1000, minvolume:5,
   stackcap:100000, runcap:500000, minchange:1};
 
 function integer(n) {
@@ -14,12 +14,20 @@ function options(base, args) {
     out[key] = base[key] === undefined ? defaults[key] : base[key];
   });
   args.forEach(function (arg) {
-    var m = /^([a-z]+)=(\d+)$/.exec(arg);
+    var m = /^([a-z]+)=(\d+(?:\.\d{1,2})?)$/.exec(arg);
     if (!m || !Object.prototype.hasOwnProperty.call(defaults, m[1]))
       throw Error("Unknown setting: " + arg);
+    if (m[1] !== "undercutpct" && m[2].indexOf(".") >= 0)
+      throw Error("Expected a whole number for " + m[1]);
     out[m[1]] = Number(m[2]);
   });
   Object.keys(out).forEach(function (key) {
+    if (key === "undercutpct") {
+      var pct = out[key];
+      if (typeof pct !== "number" || !isFinite(pct) || pct < 0 || pct > 100 ||
+          Math.round(pct * 100) / 100 !== pct) throw Error("Invalid undercutpct");
+      return;
+    }
     if (!integer(out[key]) || (["maxdrop","discount"].indexOf(key) >= 0 && out[key] > 100))
       throw Error("Invalid " + key);
   });
@@ -35,7 +43,9 @@ function decide(row, rule, cfg, anchor) {
       !integer(row.min) || row.min < 100) return flag("invalid listing");
   if (!integer(target) || target < row.min || target >= MAX) return flag("no valid competing listing");
   if (!(row.age >= 0 && row.age <= 5 / 1440)) return flag("competing listing older than five minutes");
-  target = Math.max(row.min, target - 1);
+  // Work in basis points so decimal percentages round down to whole Meat reliably.
+  var relative = Math.floor(target * Math.round(cfg.undercutpct * 100) / 10000);
+  target = Math.max(row.min, target - Math.min(cfg.undercut, relative));
   if (rule.fixed !== undefined) target = rule.fixed;
   else if (rule.margin !== undefined) target = Math.round(target * (100 + rule.margin) / 100);
   target = Math.max(row.min, rule.floor || 0, target);

@@ -1,6 +1,8 @@
 var k = require("kolmafia");
 var app = require("../scripts/mallman.js");
 var fields = {
+  undercut:["Absolute undercut","Meat","Use the smaller of this amount and the percentage amount."],
+  undercutpct:["Relative undercut","%","Share of the lowest rival price, rounded down to whole Meat. Zero matches the rival."],
   maxdrop:["Maximum price cut","%","Compared with your current price and recent high."],
   discount:["Below Pricegun","%","Largest allowed discount from the sales reference."],
   mingap:["Minimum gap","Meat","Smaller gaps bypass the two percentage checks above."],
@@ -26,7 +28,9 @@ function act(f) {
   if (f.action === "save") {
     if (f.before !== JSON.stringify(app.settings())) throw Error("Settings changed. Review the current values.");
     var options = Object.keys(fields).map(function(key){
-      if (!/^\d+$/.test(f[key])) throw Error("Enter a whole number for " + fields[key][0]);
+      if (key === "undercutpct") {
+        if (!/^\d+(?:\.\d{1,2})?$/.test(f[key])) throw Error("Enter a percentage with up to two decimal places.");
+      } else if (!/^\d+$/.test(f[key])) throw Error("Enter a whole number for " + fields[key][0]);
       return key + "=" + f[key];
     });
     app.main("set " + options.join(" "));
@@ -90,7 +94,7 @@ function main() {
   h.push('</section><section id="settings"><h2>Pricing settings</h2><p>Saved per character. Changes require a new preview.</p>'+form("save")+hidden("before",JSON.stringify(cfg))+'<div class="grid">');
   Object.keys(fields).forEach(function(key){
     var a=fields[key];
-    h.push('<label><b>'+a[0]+'</b> ('+a[1]+')<input type="number" required min="0" step="1" '+(a[1]==="%"?'max="100" ':'')+'name="'+key+'" value="'+cfg[key]+'"><small>'+a[2]+'</small></label>');
+    h.push('<label><b>'+a[0]+'</b> ('+a[1]+')<input type="number" required min="0" step="'+(key==="undercutpct"?"0.01":"1")+'" '+(a[1]==="%"?'max="100" ':'')+'name="'+key+'" value="'+cfg[key]+'"><small>'+a[2]+'</small></label>');
   });
   h.push('</div><button>Save settings</button></form></section></main></body></html>');
   // Run network work in the ordinary CLI runtime. Nested relay requests
