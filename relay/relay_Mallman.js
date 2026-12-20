@@ -23,10 +23,6 @@ function act(f) {
   var key = "mallmanRelayToken", expected = k.getProperty(key);
   if (!expected || f.token !== expected) throw Error("Page expired. Reload Mallman.");
   k.setProperty(key,"");
-  if (f.action === "preview") {
-    app.main("");
-    return "New preview created. Store prices are unchanged.";
-  }
   if (f.action === "save") {
     if (f.before !== JSON.stringify(app.settings())) throw Error("Settings changed. Review the current values.");
     var options = Object.keys(fields).map(function(key){
@@ -53,7 +49,7 @@ var css = [
   "button{font:inherit;font-weight:600;cursor:pointer;background:#145e57;color:white;border:0;border-radius:7px;padding:9px 16px}button:disabled{opacity:.5;cursor:default}",
   "input[type=number]{width:100%;border:1px solid #b8c5d3;padding:8px;border-radius:6px;font:inherit;margin:5px 0}input[type=checkbox]{accent-color:#145e57;width:17px;height:17px}",
   ".scroll{overflow:auto;max-height:55vh;margin:16px 0}table{border-collapse:collapse;width:100%;white-space:nowrap;font-variant-numeric:tabular-nums}td,th{text-align:right;padding:9px;border-bottom:1px solid #e2e8ef}th{position:sticky;top:0;background:#edf2f7}td:nth-child(2),th:nth-child(2){text-align:left}",
-  ".up{color:#116856}.down{color:#92400e}.note,.error{background:#d9f3e9;padding:12px;margin-top:14px;border-radius:7px}.error{background:#ffe4df;color:#8a2618}details{margin-top:14px}summary{cursor:pointer}a{color:#145e57}"
+  ".up{color:#116856}.down{color:#195cbb}.flag{color:#a15400;font-weight:600;white-space:normal;min-width:125px}.note,.error{background:#d9f3e9;padding:12px;margin-top:14px;border-radius:7px}.error{background:#ffe4df;color:#8a2618}details{margin-top:14px}summary{cursor:pointer}a{color:#145e57}"
 ].join("");
 function main() {
   var msg, error = false;
@@ -69,24 +65,24 @@ function main() {
     '<div class="bar"><h1>Mallman</h1><a href="#settings">Pricing settings</a></div>',
     '<p>Store repricing &middot; '+esc(k.myName())+'</p>'];
   if (msg) h.push('<div role="status" class="'+(error?'error':'note')+'">'+esc(msg)+'</div>');
-  h.push('<section><div class="bar"><h2>Review changes</h2>'+form("preview")+'<button>New preview</button></form></div>');
+  h.push('<section><div class="bar"><h2>Review changes</h2>'+'<button type="button" id="preview" data-pwd="'+esc(k.myHash())+'" data-at="'+(p?p.at:0)+'">New preview</button></div><p id="progress" role="status"></p>');
   if (!app.valid(p)) h.push('<p>'+(p?'Preview expired or settings changed.':'No active preview.')+' Create a preview here or run mallman in the gCLI.</p>');
   else {
-    h.push('<p>Expires '+new Date(p.at+900000).toISOString().slice(11,19)+' UTC. Uncheck items to skip them this time only.</p>');
+    h.push('<p>Expires '+new Date(p.at+900000).toISOString().slice(11,19)+' UTC. Uncheck items to skip them once. Check flagged rows individually to override their warnings. The run cap still applies.</p>');
     if (p.changes.length) {
-      h.push(form("apply")+hidden("version",version(p))+'<div class="scroll"><table><thead><tr><th><input type="checkbox" aria-label="Select all" id="all"></th><th>Item</th><th>Qty</th><th>Current</th><th>Proposed</th><th>Pricegun</th><th>Volume</th></tr></thead><tbody>');
+      h.push(form("apply")+hidden("version",version(p))+'<div class="scroll"><table><thead><tr><th><input type="checkbox" aria-label="Select all unflagged changes" id="all"></th><th>Item</th><th>Qty</th><th>Current</th><th>Lowest rival</th><th>Proposed</th><th>Pricegun</th><th>Volume</th><th>Review</th></tr></thead><tbody>');
       p.changes.forEach(function(c){
         var name = esc(Item.get(c.id));
-        h.push('<tr><td><input type="checkbox" class="pick" name="pick'+c.id+'" value="yes" aria-label="'+name+'" data-cut="'+Math.max(0,c.old-c.target)*c.qty+'" '+(c.rejected?'':'checked')+'></td><td>'+name+'</td><td>'+num(c.qty)+'</td><td>'+num(c.old)+'</td><td class="'+(c.old>c.target?'down':'up')+'"><b>'+num(c.target)+'</b></td><td>'+num(c.pg||"—")+'</td><td>'+num(c.volume)+'</td></tr>');
+        h.push('<tr><td><input type="checkbox" class="pick" data-flag="'+(c.reason?'yes':'no')+'" name="pick'+c.id+'" value="yes" aria-label="'+name+'" data-cut="'+Math.max(0,c.old-c.target)*c.qty+'" '+(c.rejected?'':'checked')+'></td><td>'+name+'</td><td>'+num(c.qty)+'</td><td>'+num(c.old)+'</td><td>'+num(c.competitor)+'</td><td class="'+(c.old>c.target?'down':'up')+'"><b>'+num(c.target)+'</b></td><td>'+num(c.pg||"—")+'</td><td>'+num(c.volume)+'</td><td class="flag">'+esc(c.reason||"")+'</td></tr>');
       });
       h.push('</tbody></table></div><div class="bar"><span id="summary"></span><button id="apply" disabled>Apply selected</button></div></form>',
         '<script>(function(){var boxes=Array.from(document.querySelectorAll(".pick")),all=document.getElementById("all"),cap='+p.cfg.runcap+';',
-        'function update(){var chosen=boxes.filter(b=>b.checked),n=chosen.length,cut=chosen.reduce((t,b)=>t+Number(b.dataset.cut),0);all.checked=n===boxes.length;all.indeterminate=n>0&&!all.checked;',
+        'var safe=boxes.filter(b=>b.dataset.flag!=="yes");all.disabled=!safe.length;function update(){var chosen=boxes.filter(b=>b.checked),n=chosen.length,cut=chosen.reduce((t,b)=>t+Number(b.dataset.cut),0);all.checked=safe.length>0&&safe.every(b=>b.checked);all.indeterminate=safe.some(b=>b.checked)&&!all.checked;',
         'document.getElementById("summary").textContent=n+" selected · "+cut.toLocaleString()+" Meat in cuts / "+cap.toLocaleString()+" allowed";document.getElementById("apply").disabled=!n||cut>cap;}',
-        'all.onchange=function(){boxes.forEach(b=>b.checked=all.checked);update()};boxes.forEach(b=>b.onchange=update);update()})();</script>');
+        'all.onchange=function(){safe.forEach(b=>b.checked=all.checked);update()};boxes.forEach(b=>b.onchange=update);update()})();</script>');
     } else h.push("<p>No eligible price changes.</p>");
     if (p.warnings.length) {
-      h.push('<details><summary>'+p.warnings.length+' flagged items excluded from this batch</summary>');
+      h.push('<details><summary>'+p.warnings.length+' blocked items without a valid target</summary>');
       p.warnings.forEach(function(w){h.push('<p>'+esc(Item.get(w.id))+' &mdash; '+esc(w.reason)+'</p>');});
       h.push('</details>');
     }
@@ -97,6 +93,16 @@ function main() {
     h.push('<label><b>'+a[0]+'</b> ('+a[1]+')<input type="number" required min="0" step="1" '+(a[1]==="%"?'max="100" ':'')+'name="'+key+'" value="'+cfg[key]+'"><small>'+a[2]+'</small></label>');
   });
   h.push('</div><button>Save settings</button></form></section></main></body></html>');
+  // Run network work in the ordinary CLI runtime. Nested relay requests
+  // must never become the page returned to the user.
+  h.splice(h.length-1,0,
+    '<script id="preview-script">(function(){var btn=document.getElementById("preview"),status=document.getElementById("progress");',
+    'var key="mallmanPreviousPreview",last=sessionStorage.getItem(key);sessionStorage.removeItem(key);',
+    'if(last!==null){status.textContent=btn.dataset.at==="0"||btn.dataset.at===last?"No new preview saved. Check the gCLI for errors.":"Preview updated. Store prices are unchanged.";}',
+    'btn.onclick=async function(){document.querySelectorAll("button").forEach(b=>b.disabled=true);status.textContent="Checking competing stores… Follow progress in the gCLI.";',
+    'try{var response=await fetch("/KoLmafia/submitCommand",{method:"POST",body:new URLSearchParams({cmd:"call mallman.js",pwd:btn.dataset.pwd})});',
+    'if(!response.ok)throw Error("HTTP "+response.status);await response.text();sessionStorage.setItem(key,btn.dataset.at);location.replace("relay_Mallman.js");}',
+    'catch(e){status.textContent="Preview failed. Reload Mallman and check the gCLI. "+e;btn.disabled=false;}}})();</script>');
   k.write(h.join(""));
 }
 exports.main = main;

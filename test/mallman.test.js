@@ -4,12 +4,12 @@ const Module = require("node:module");
 const policy = require("../scripts/mallman/pricing.js");
 const cfg = policy.options({}, []);
 function decision(fields={},rule={},anchor=0) {
-  return policy.decide({old:10000,qty:1,min:100,mall:9000,age:0,
+  return policy.decide({old:10000,qty:1,min:100,mall:9001,age:0,
     pg:{price:10000,volume:8},...fields},rule,cfg,anchor);
 }
 test("safety boundaries and historical anchor",()=>{
-  assert.equal(decision({mall:7500}).status,"change");
-  assert.match(decision({mall:7499}).reason,/Pricegun/);
+  assert.equal(decision({mall:7501}).status,"change");
+  assert.match(decision({mall:7500}).reason,/Pricegun/);
   assert.match(decision({mall:6999}).reason,/maximum/);
   assert.match(decision({qty:101}).reason,/stack/);
   assert.match(decision({}, {}, 15000).reason,/seven-day/);
@@ -41,7 +41,15 @@ const mock = {
   toInt:i=>i.id,autosellPrice:()=>10, shopPrice:i=>shop[i.id].old,shopAmount:i=>shop[i.id].qty,
   refreshShop:()=>{if (++refreshes===2 && race) shop[1].old++;},
   mallPrices:()=>2000,historicalPrice:i=>shop[i.id].mall,historicalAge:()=>0,
-  visitUrl:()=>{calls++;return fail ? "{}" : JSON.stringify(items.map(i=>({itemId:i.id,
+  myHash:()=>"mock",entityDecode:s=>s,urlEncode:encodeURIComponent,
+  visitUrl:url=>{
+    if(url.startsWith("mall.php?")){
+      const item=items.find(it=>decodeURIComponent(url).includes('"'+it+'"'));
+      const rival=shop[item.id].mall;
+      return 'whichstore=123&searchitem='+item.id+'&searchprice='+shop[item.id].old+
+        (rival?' whichstore=999&searchitem='+item.id+'&searchprice='+(rival+1):'');
+    }
+    calls++;return fail ? "{}" : JSON.stringify(items.map(i=>({itemId:i.id,
     history:[9000,10000,11000].map(p=>({price:{__decimal__:String(p)},volume:2}))})));},
   batchOpen:()=>{},batchClose:()=>!partial,
   repriceShop:(...args)=>{assert.equal(args.length,2);const [price,it]=args;
@@ -49,6 +57,7 @@ const mock = {
 };
 const original = Module._load;
 Module._load = function(id,...rest){return id==="kolmafia"?mock:original.call(this,id,...rest);};
+const market=require("../scripts/mallman/market.js");
 const relay = require("../relay/relay_Mallman.js").main;
 const main = require("../scripts/mallman.js").main;
 Module._load = original;
@@ -117,7 +126,7 @@ function hidden(html,name) {
   return html.match(new RegExp('name="'+name+'" value="([^"]*)"'))[1].replaceAll("&quot;",'"');
 }
 test("relay shares settings and applies only checked rows",()=>{
-  const html=page({action:"preview",token:hidden(page(),"token")});
+  main("");const html=page();
   assert.match(html,/pick1/);
   if (process.env.SNAPSHOT) require("fs").writeFileSync(process.env.SNAPSHOT,html);
   const request={action:"apply",token:hidden(html,"token"),version:hidden(html,"version"),pick2:"yes"};
@@ -151,4 +160,76 @@ test("relay selection updates totals and enforces the run cap",()=>{
   nodes.all.checked=false;nodes.all.onchange();assert.equal(nodes.apply.disabled,true);
   boxes[0].dataset.cut=2001;nodes.all.checked=true;nodes.all.onchange();
   assert.equal(nodes.apply.disabled,true);
+});
+
+test("baconstone ring stays at 46,996 against 46,997 and 46,998",()=>{
+  const links = [
+    "whichstore=123&searchitem=29&searchprice=46996",
+    "whichstore=456&searchitem=29&searchprice=46998",
+    "whichstore=789&amp;searchitem=29&amp;searchprice=46997",
+    "whichstore=999&searchitem=30&searchprice=100"
+  ].join(" ");
+  const rival=market.competitor(links,29,"123");
+  assert.equal(rival,46997);
+  assert.equal(decision({old:46996,mall:rival}).status,"skip");
+  assert.equal(decision({old:46997,mall:rival}).target,46996);
+  assert.equal(decision({old:46995,mall:rival}).target,46996);
+  assert.equal(decision({old:101,mall:100}).target,100);
+});
+test("only own store or unavailable listings cannot be approved",()=>{
+  shop[1].mall=0;main("");
+  assert.throws(()=>main("accept 1"),/not in the proposed/);
+  assert.doesNotMatch(page(),/name="pick1"/);
+  main("apply reviewed");assert.equal(shop[1].old,10000);
+});
+test("flagged cut requires explicit approval and rechecks rival",()=>{
+  shop[1].mall=4000;main("");
+  const html=page();
+  assert.match(html,/data-flag="yes" name="pick1"[^>]*"12000" >/);
+  assert.match(html,/maximum drop/);
+  main("accept 1");shop[1].mall++;
+  assert.throws(()=>main("apply reviewed"),/changed/);
+  assert.equal(shop[1].old,10000);
+  shop[1].mall--;main("apply reviewed");assert.equal(shop[1].old,4000);
+});
+test("relay approval can include only a flagged item",()=>{
+  shop[1].mall=4000;main("");
+  const html=page();
+  const result=page({action:"apply",token:hidden(html,"token"),version:hidden(html,"version"),pick1:"yes"});
+  assert.match(result,/Verified 1 price/);
+  assert.equal(shop[1].old,4000);assert.equal(shop[2].old,10000);
+});
+test("bulk selection never approves warnings, and ordinary apply skips them",()=>{
+  shop[1].mall=4000;main("");
+  const script=page().match(/<script>([\s\S]*?)<\/script>/)[1];
+  const nodes={all:{},summary:{},apply:{}};
+  const boxes=["yes","no"].map(flag=>({checked:false,dataset:{cut:"0",flag}}));
+  require("node:vm").runInNewContext(script,{document:{
+    querySelectorAll:()=>boxes,getElementById:id=>nodes[id]
+  }});
+  nodes.all.checked=true;nodes.all.onchange();
+  assert.deepEqual(boxes.map(b=>b.checked),[false,true]);
+  main("apply");assert.equal(shop[1].old,10000);assert.equal(shop[2].old,15000);
+});
+test("reviewed flags still respect run cap",()=>{
+  shop[1].mall=4000;main("runcap=10000");main("accept 1");
+  assert.throws(()=>main("apply reviewed"),/run cap/);
+  assert.equal(shop[2].old,10000);
+});
+test("new preview submits CLI command and reloads without displaying raw response",async()=>{
+  const script=page().match(/<script id="preview-script">([\s\S]*?)<\/script>/)[1];
+  const btn={dataset:{pwd:"mock",at:"0"}},status={};
+  let destination,command;
+  require("node:vm").runInNewContext(script,{
+    document:{getElementById:id=>id==="preview"?btn:status,querySelectorAll:()=>[btn]},
+    sessionStorage:{getItem:()=>null,setItem(){},removeItem(){}},URLSearchParams,
+    location:{replace:url=>destination=url},
+    fetch:async(url,opts)=>{
+      assert.equal(url,"/KoLmafia/submitCommand");assert.equal(opts.body.get("pwd"),"mock");
+      command=opts.body.get("cmd");main("");return {ok:true,text:async()=>'{"raw":true}'};
+    }
+  });
+  await btn.onclick();
+  assert.equal(command,"call mallman.js");assert.equal(destination,"relay_Mallman.js");
+  assert.doesNotMatch(status.textContent,/raw/);assert.match(page(),/name="pick1"/);
 });

@@ -22,16 +22,35 @@ function quote(days) {
     volume:volume, at:Date.now()};
 }
 
+// Match the store links used by KoLmafia's MallSearchRequest. A bulk
+// snapshot cannot tell us which price is ours or identify the cheapest seller.
+function competitor(html, id, own) {
+  var links = /whichstore=(\d+)&searchitem=(\d+)&searchprice=(\d+)\b/g;
+  var best = Infinity, match;
+  html = String(html).replace(/&amp;/gi,"&");
+  while ((match = links.exec(html))) {
+    var seller = Number(match[1]), price = Number(match[3]);
+    if (seller > 0 && seller !== Number(own) && Number(match[2]) === id &&
+        price > 0 && price < 999999999) best = Math.min(best,price);
+  }
+  return isFinite(best) ? best : 0;
+}
+
+function search(r) {
+  var name = k.entityDecode(String(r.item));
+  var url = "mall.php?category=allitems&consumable_byme=0&weaponattribute=3" +
+    "&wearable_byme=0&nolimits=0&max_price=0&sortresultsby=price&justitems=0" +
+    "&x_cheapest=5&pudnuggler=" + k.urlEncode('"' + name + '"');
+  return competitor(k.visitUrl(url,false,true),r.id,k.myId());
+}
+
 function load(rows, cache, refresh) {
   var now = Date.now();
-  if (refresh || !(now >= cache.mall && now - cache.mall < 60000)) {
-    if (!(k.mallPrices("allitems") > 0)) throw Error("Mall refresh failed");
-    cache.mall = now;
-  }
   var pending = [];
-  rows.forEach(function (r) {
-    r.mall = k.historicalPrice(r.item);
-    r.age = k.historicalAge(r.item);
+  rows.forEach(function (r, i) {
+    if (i % 25 === 0) k.print("Checking competing stores " + (i+1) + "/" + rows.length);
+    r.mall = search(r);
+    r.checkedAt = Date.now();
     var q = cache[r.id];
     if (refresh || !q || typeof q.price !== "number" || typeof q.volume !== "number" ||
         !(now >= q.at && now - q.at < (q.price ? DAY : DAY/24))) pending.push(String(r.id));
@@ -52,4 +71,4 @@ function load(rows, cache, refresh) {
   rows.forEach(function (r) { r.pg = cache[r.id]; });
 }
 
-module.exports = {load:load, quote:quote};
+module.exports = {load:load, quote:quote, competitor:competitor};

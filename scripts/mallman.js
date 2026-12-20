@@ -135,7 +135,7 @@ var TTL = 15 * 60000;
 function settings() { return policy.options(read("settings",{}),[]); }
 function current() { return read("preview",null); }
 function valid(p) {
-  return p && Date.now() >= p.at && Date.now()-p.at < TTL &&
+  return p && p.schema === 2 && Date.now() >= p.at && Date.now()-p.at < TTL &&
     p.settings === JSON.stringify(settings()) && p.rules === JSON.stringify(read("rules",{}));
 }
 function requirePreview(p) {
@@ -163,7 +163,7 @@ function plan(args, rules, state, cfg, selected) {
     rows = rows.filter(function (r) { return !!selected[r.id]; });
     if (rows.length !== Object.keys(selected).length) throw Error("Store changed. Preview again.");
   }
-  if (!rows.length) return;
+  if (!rows.length && live) return;
   var cache = read("cache",{});
   market.load(rows,cache,args.indexOf("refresh") >= 0);
   save("cache",cache);
@@ -180,35 +180,53 @@ function plan(args, rules, state, cfg, selected) {
     });
     var prior = history[day][r.id];
     history[day][r.id] = [Math.max(r.old,prior ? prior[0] : 0), r.mall, r.pg.price, r.pg.volume];
+    r.age = (Date.now() - r.checkedAt) / DAY;
     var result = policy.decide(r,rules[r.id] || {},cfg,anchor);
+    var proposal = {id:r.id, qty:r.qty, old:r.old, target:result.target,
+      competitor:r.mall, pg:r.pg.price, volume:r.pg.volume};
     var label = String(r.item) + " x" + r.qty + " | " + show(r.old) + " -> " +
-      show(result.target || r.mall) + " | PG " + show(r.pg.price || "N/A") + " vol " + r.pg.volume;
+      show(result.target || r.mall || "N/A") + " | Rival " + show(r.mall || "N/A") + " | PG " + show(r.pg.price || "N/A") + " vol " + r.pg.volume;
     if (result.status === "flag") {
       flags++;
-      warnings.push({id:r.id, reason:result.reason});
-      k.print("FLAG " + label + " | " + result.reason,"#d97706");
+      if (!result.reviewable) {
+        warnings.push({id:r.id, reason:result.reason});
+        k.print("BLOCKED " + label + " | " + result.reason,"#a15400");
+        return;
+      }
+      proposal.reason = result.reason;
+      proposal.rejected = true;
+      if (!selected || !selected[r.id] || selected[r.id].reason !== result.reason) {
+        k.print("FLAG " + label + " | " + result.reason,"#a15400");
+        if (!live && !flagged) changes.push(proposal);
+        return;
+      }
+      proposal.rejected = false;
+      risk += (r.old - result.target) * r.qty;
+      net += (result.target - r.old) * r.qty;
+      changes.push(proposal);
+      k.print("APPROVED " + label + " | " + result.reason,"#a15400");
     } else if (result.status === "skip") {
       skipped++;
       if (debug && !flagged) k.print(label + " | " + result.reason,"gray");
     } else {
       if (result.target > r.old) up++;
-      if (!flagged) k.print(label,result.target > r.old ? "green" : "blue");
+      if (!flagged) k.print(label,result.target > r.old ? "#116856" : "#195cbb");
       risk += result.risk;
       net += (result.target-r.old)*r.qty;
-      changes.push({id:r.id, qty:r.qty, old:r.old, target:result.target, pg:r.pg.price, volume:r.pg.volume});
+      changes.push(proposal);
     }
   });
   save("observations",history);
-  k.print(up + " increases, " + (changes.length-up) + " decreases, " + flags + " flagged, " + skipped + " skipped");
+  k.print(up + " increases, " + (changes.filter(function(c){return !c.reason;}).length-up) + " decreases, " + flags + " flagged, " + skipped + " skipped");
   k.print("Gross reductions " + show(risk) + " | Net listed value change " + show(net) + " Meat");
   if (!live && !flagged) {
-    save("preview",{at:Date.now(),cfg:cfg,rules:JSON.stringify(rules),
+    save("preview",{schema:2,at:Date.now(),cfg:cfg,rules:JSON.stringify(rules),
       settings:JSON.stringify(settings()),changes:changes,warnings:warnings});
     k.print("Review for 15 minutes in Mallman or use mallman reject ITEM, then mallman apply reviewed.");
   }
   if (selected && (changes.length !== rows.length || changes.some(function (c) {
     var prior = selected[c.id];
-    return prior.old !== c.old || prior.qty !== c.qty || prior.target !== c.target;
+    return prior.old !== c.old || prior.qty !== c.qty || prior.target !== c.target || prior.reason !== c.reason;
   }))) throw Error("Selected listing, price or safety check changed. Preview again.");
   if (risk > cfg.runcap) throw Error("Gross reductions exceed run cap. No prices changed.");
   if (live && changes.length) {
@@ -265,7 +283,7 @@ function main(input) {
     if (!match) throw Error("Item is not in the proposed changes.");
     match.rejected = cmd === "reject";
     save("preview",p);
-    k.print((match.rejected ? "Rejected " : "Restored ") + it + " for this preview only.");
+    k.print((match.rejected ? "Rejected " : "Approved ") + it + " for this preview only.");
     return;
   }
   if (args.indexOf("reviewed") >= 0) {
@@ -280,8 +298,8 @@ function main(input) {
   var config = policy.options(settings,overrides);
   if (args.indexOf("apply") >= 0) {
     var prior = current();
-    if (prior && prior.changes.some(function (c) { return c.rejected; }))
-      throw Error("Pending rejections. Use mallman apply reviewed or start a new preview.");
+    if (prior && prior.changes.some(function (c) { return c.reason ? !c.rejected : c.rejected; }))
+      throw Error("Pending rejections or approvals. Use mallman apply reviewed or start a new preview.");
   } else if (args.indexOf("flagged") < 0) save("preview",null);
   plan(args,rules,state,config);
 }
