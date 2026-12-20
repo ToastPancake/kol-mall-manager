@@ -1,0 +1,226 @@
+var k = require("kolmafia");
+var policy = require("./mallman/pricing.js");
+var market = require("./mallman/market.js");
+var DAY = 86400000;
+var ruleCommands = "exclude include remove floor ceiling fixed margin raiseonly loweronly".split(" ");
+
+function file(key) { return "mallman-" + k.myId() + "-" + key + ".json"; }
+function read(key, fallback) {
+  var raw = String(k.fileToBuffer(file(key)) || "").trim();
+  if (!raw && k.getProperty("mallmanWritten_" + key) !== "true") return fallback;
+  if (!raw) throw Error("Missing saved " + key + " file");
+  return JSON.parse(raw);
+}
+function save(key, data) {
+  var raw = JSON.stringify(data);
+  if (!k.bufferToFile(raw, file(key)) || String(k.fileToBuffer(file(key))).trim() !== raw)
+    throw Error("Failed to verify " + file(key));
+  k.setProperty("mallmanWritten_" + key, "true");
+}
+function show(x) { return String(x).replace(/\B(?=(\d{3})+(?!\d))/g, ","); }
+function resolve(name) {
+  var item = Item.get(/^\d+$/.test(name) ? Number(name) : name);
+  if (!item || k.toInt(item) <= 0 || !item.tradeable ||
+      (String(item).toLowerCase() !== name.toLowerCase() && String(k.toInt(item)) !== name))
+    throw Error("Use an exact tradeable item name or ID: " + name);
+  return item;
+}
+function edit(rules, cmd, args) {
+  var valued = ["floor","ceiling","fixed","margin"].indexOf(cmd) >= 0;
+  var value = valued ? args.pop() : "";
+  var item = resolve(args.join(" ")), id = k.toInt(item), r = rules[id] || {};
+  if (cmd === "remove") delete rules[id];
+  else {
+    if (cmd === "include") delete r.exclude;
+    else if (valued) {
+      if (!/^-?\d+$/.test(value)) throw Error("Expected an integer after the item name");
+      var n = Number(value);
+      if (cmd === "margin") {
+        if (n < -99 || n > 1000 || r.fixed) throw Error("Margin must be -99 to 1000 and cannot combine with fixed");
+      } else if (n < Math.max(100, 2*k.autosellPrice(item)) || n >= policy.max)
+        throw Error("Price outside permitted range");
+      r[cmd] = n;
+      if ((r.floor || 0) > (r.ceiling || policy.max) || (r.fixed &&
+          (r.margin !== undefined || r.fixed < (r.floor || 0) || r.fixed > (r.ceiling || policy.max))))
+        throw Error("Conflicting rules. Remove the old rules first.");
+    } else {
+      if (cmd === "raiseonly") delete r.loweronly;
+      if (cmd === "loweronly") delete r.raiseonly;
+      r[cmd] = true;
+    }
+    if (Object.keys(r).length) rules[id] = r;
+    else delete rules[id];
+  }
+  save("rules", rules);
+  k.print(String(item) + " " + JSON.stringify(rules[id] || {}));
+}
+
+function refreshShop() {
+  if (k.refreshShop() === false) throw Error("Store refresh failed");
+}
+function scan(rules, debug) {
+  refreshShop();
+  var rows = [], excluded = 0, all = Item.all();
+  for (var i=0; i<all.length; i++) {
+    var it = all[i], qty = k.shopAmount(it);
+    if (!(qty > 0)) continue;
+    var id = k.toInt(it), old = k.shopPrice(it);
+    if ((rules[id] || {}).exclude || old >= policy.max) {
+      excluded++;
+      if (debug) k.print("Excluded " + it, "gray");
+    } else rows.push({id:id, item:it, qty:qty, old:old, min:Math.max(100,2*k.autosellPrice(it))});
+  }
+  k.print(rows.length + " eligible, " + excluded + " excluded");
+  return rows;
+}
+
+// Persist intent before submitting a batch. A partial batch can be reversed
+// only where the store still matches its recorded target and quantity.
+function execute(changes, state, undo) {
+  refreshShop();
+  changes.forEach(function (c) {
+    var it = Item.get(c.id);
+    if (k.shopAmount(it) !== c.qty || k.shopPrice(it) !== c.old)
+      throw Error("Listing changed during planning: " + it + ". Run again.");
+  });
+  var run = {at:Date.now(), undo:undo, changes:changes};
+  state.log.unshift(run);
+  state.log = state.log.slice(0,30);
+  if (!undo) {
+    state.last = run.at;
+    state.restore = changes;
+  }
+  save("state",state);
+  var ok = false;
+  try {
+    k.batchOpen();
+    try {
+      changes.forEach(function (c) { k.repriceShop(c.target, Item.get(c.id)); });
+    } finally { ok = k.batchClose(); }
+  } finally {
+    refreshShop();
+    var count = 0;
+    changes.forEach(function (c) {
+      c.verified = k.shopPrice(Item.get(c.id)) === c.target;
+      if (c.verified) count++;
+      else k.print("Unverified: " + Item.get(c.id), "red");
+    });
+    if (undo) {
+      state.restore = state.restore.filter(function (original) {
+        return !changes.some(function (c) { return c.id === original.id && c.verified; });
+      });
+    }
+    save("state",state);
+    k.print("Verified " + count + " of " + changes.length + " changes.");
+    if (!ok || count !== changes.length) k.print("Check mallman history before retrying.", "red");
+  }
+}
+
+function restore(state, rules, apply) {
+  refreshShop();
+  var changes = [];
+  (state.restore || []).forEach(function (c) {
+    var it = Item.get(c.id);
+    if ((rules[c.id] || {}).exclude || c.verified === false ||
+        k.shopPrice(it) !== c.target || k.shopAmount(it) !== c.qty) return;
+    changes.push({id:c.id, qty:c.qty, old:c.target, target:c.old});
+    k.print("Restore " + it + " " + show(c.target) + " -> " + show(c.old));
+  });
+  if (!changes.length) k.print("No matching listings to restore.");
+  else if (apply) execute(changes,state,true);
+  else k.print("Preview only. Use mallman undo apply to restore these prices.");
+}
+
+function plan(args, rules, state, cfg) {
+  var live = args.indexOf("apply") >= 0, debug = args.indexOf("debug") >= 0;
+  var flagged = args.indexOf("flagged") >= 0, now = Date.now();
+  if (live && flagged) throw Error("flagged is preview only");
+  if (live && state.last && now-state.last < DAY && args.indexOf("override") < 0)
+    throw Error("Already submitted a batch within 24 hours. Use override to rerun.");
+  k.print(live ? "LIVE repricing" : "PREVIEW only");
+  var rows = scan(rules,debug);
+  if (!rows.length) return;
+  var cache = read("cache",{});
+  market.load(rows,cache,args.indexOf("refresh") >= 0);
+  save("cache",cache);
+  var changes = [], risk = 0, net = 0, flags = 0, skipped = 0, up = 0;
+  var history = read("observations",{});
+  var day = Math.floor(now/DAY);
+  Object.keys(history).forEach(function (d) { if (+d < day-7) delete history[d]; });
+  history[day] = history[day] || {};
+  rows.forEach(function (r) {
+    var anchor = r.old;
+    Object.keys(history).forEach(function (d) {
+      var past = history[d][r.id];
+      if (past) anchor = Math.max(anchor,past[0]);
+    });
+    var prior = history[day][r.id];
+    history[day][r.id] = [Math.max(r.old,prior ? prior[0] : 0), r.mall, r.pg.price, r.pg.volume];
+    var result = policy.decide(r,rules[r.id] || {},cfg,anchor);
+    var label = String(r.item) + " x" + r.qty + " | " + show(r.old) + " -> " +
+      show(result.target || r.mall) + " | PG " + show(r.pg.price || "N/A") + " vol " + r.pg.volume;
+    if (result.status === "flag") {
+      flags++;
+      k.print("FLAG " + label + " | " + result.reason,"#d97706");
+    } else if (result.status === "skip") {
+      skipped++;
+      if (debug && !flagged) k.print(label + " | " + result.reason,"gray");
+    } else {
+      if (result.target > r.old) up++;
+      if (!flagged) k.print(label,result.target > r.old ? "green" : "blue");
+      risk += result.risk;
+      net += (result.target-r.old)*r.qty;
+      changes.push({id:r.id, qty:r.qty, old:r.old, target:result.target});
+    }
+  });
+  save("observations",history);
+  k.print(up + " increases, " + (changes.length-up) + " decreases, " + flags + " flagged, " + skipped + " skipped");
+  k.print("Gross reductions " + show(risk) + " | Net listed value change " + show(net) + " Meat");
+  if (risk > cfg.runcap) throw Error("Gross reductions exceed run cap. No prices changed.");
+  if (live && changes.length) execute(changes,state,false);
+}
+
+function main(input) {
+  var raw = String(input || "").trim(), args = raw ? raw.split(/\s+/) : [];
+  var cmd = (args[0] || "").toLowerCase();
+  if (cmd === "help") {
+    k.print("mallman [apply] [debug] [refresh] [override] [flagged] [key=value ...]");
+    k.print("mallman rules | settings | set key=value ... | history | undo [apply]");
+    k.print("mallman " + ruleCommands.join(" / ") + " ITEM [number]");
+    return;
+  }
+  var rules = read("rules",{});
+  if (ruleCommands.indexOf(cmd) >= 0) return edit(rules,cmd,args.slice(1));
+  if (cmd === "rules") {
+    k.print("Rules: " + Object.keys(rules).length);
+    Object.keys(rules).forEach(function (id) { k.print(Item.get(+id) + " " + JSON.stringify(rules[id])); });
+    return;
+  }
+  var settings = read("settings",{});
+  if (cmd === "set" || cmd === "settings") {
+    var cfg = policy.options(settings,args.slice(1));
+    if (cmd === "set") save("settings",cfg);
+    k.print(JSON.stringify(cfg));
+    return;
+  }
+  var state = read("state",{log:[]});
+  if (cmd === "history") {
+    k.print(state.log.length + " recent batches");
+    state.log.forEach(function (run) {
+      k.print(new Date(run.at).toISOString() + (run.undo ? " undo" : " apply"));
+      run.changes.forEach(function (c) {
+        k.print(Item.get(c.id) + " " + c.old + " -> " + c.target + (c.verified ? " verified" : " unverified"));
+      });
+    });
+    return;
+  }
+  if (cmd === "undo") {
+    if (args.length > 2 || (args.length === 2 && args[1] !== "apply")) throw Error("Use undo [apply]");
+    return restore(state,rules,args.length === 2);
+  }
+  var overrides = args.filter(function (a) {
+    return ["apply","debug","refresh","override","flagged"].indexOf(a) < 0;
+  });
+  plan(args,rules,state,policy.options(settings,overrides));
+}
+exports.main = main;
