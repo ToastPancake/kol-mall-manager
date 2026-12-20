@@ -131,7 +131,27 @@ function restore(state, rules, apply) {
   else k.print("Preview only. Use mallman undo apply to restore these prices.");
 }
 
-function plan(args, rules, state, cfg) {
+var TTL = 15 * 60000;
+function settings() { return policy.options(read("settings",{}),[]); }
+function current() { return read("preview",null); }
+function valid(p) {
+  return p && Date.now() >= p.at && Date.now()-p.at < TTL &&
+    p.settings === JSON.stringify(settings()) && p.rules === JSON.stringify(read("rules",{}));
+}
+function requirePreview(p) {
+  if (!valid(p)) throw Error("Missing, expired or outdated preview. Run mallman again.");
+}
+function reviewed(ids, override) {
+  var p = current(), selected = {};
+  requirePreview(p);
+  p.changes.forEach(function (c) {
+    if (ids ? ids.indexOf(c.id) >= 0 : !c.rejected) selected[c.id] = c;
+  });
+  if (!Object.keys(selected).length) throw Error("No changes selected.");
+  return plan(override ? ["apply","override"] : ["apply"],read("rules",{}),
+    read("state",{log:[]}),policy.options(p.cfg,[]),selected);
+}
+function plan(args, rules, state, cfg, selected) {
   var live = args.indexOf("apply") >= 0, debug = args.indexOf("debug") >= 0;
   var flagged = args.indexOf("flagged") >= 0, now = Date.now();
   if (live && flagged) throw Error("flagged is preview only");
@@ -139,11 +159,15 @@ function plan(args, rules, state, cfg) {
     throw Error("Already submitted a batch within 24 hours. Use override to rerun.");
   k.print(live ? "LIVE repricing" : "PREVIEW only");
   var rows = scan(rules,debug);
+  if (selected) {
+    rows = rows.filter(function (r) { return !!selected[r.id]; });
+    if (rows.length !== Object.keys(selected).length) throw Error("Store changed. Preview again.");
+  }
   if (!rows.length) return;
   var cache = read("cache",{});
   market.load(rows,cache,args.indexOf("refresh") >= 0);
   save("cache",cache);
-  var changes = [], risk = 0, net = 0, flags = 0, skipped = 0, up = 0;
+  var warnings = [], changes = [], risk = 0, net = 0, flags = 0, skipped = 0, up = 0;
   var history = read("observations",{});
   var day = Math.floor(now/DAY);
   Object.keys(history).forEach(function (d) { if (+d < day-7) delete history[d]; });
@@ -161,6 +185,7 @@ function plan(args, rules, state, cfg) {
       show(result.target || r.mall) + " | PG " + show(r.pg.price || "N/A") + " vol " + r.pg.volume;
     if (result.status === "flag") {
       flags++;
+      warnings.push({id:r.id, reason:result.reason});
       k.print("FLAG " + label + " | " + result.reason,"#d97706");
     } else if (result.status === "skip") {
       skipped++;
@@ -170,14 +195,27 @@ function plan(args, rules, state, cfg) {
       if (!flagged) k.print(label,result.target > r.old ? "green" : "blue");
       risk += result.risk;
       net += (result.target-r.old)*r.qty;
-      changes.push({id:r.id, qty:r.qty, old:r.old, target:result.target});
+      changes.push({id:r.id, qty:r.qty, old:r.old, target:result.target, pg:r.pg.price, volume:r.pg.volume});
     }
   });
   save("observations",history);
   k.print(up + " increases, " + (changes.length-up) + " decreases, " + flags + " flagged, " + skipped + " skipped");
   k.print("Gross reductions " + show(risk) + " | Net listed value change " + show(net) + " Meat");
+  if (!live && !flagged) {
+    save("preview",{at:Date.now(),cfg:cfg,rules:JSON.stringify(rules),
+      settings:JSON.stringify(settings()),changes:changes,warnings:warnings});
+    k.print("Review for 15 minutes in Mallman or use mallman reject ITEM, then mallman apply reviewed.");
+  }
+  if (selected && (changes.length !== rows.length || changes.some(function (c) {
+    var prior = selected[c.id];
+    return prior.old !== c.old || prior.qty !== c.qty || prior.target !== c.target;
+  }))) throw Error("Selected listing, price or safety check changed. Preview again.");
   if (risk > cfg.runcap) throw Error("Gross reductions exceed run cap. No prices changed.");
-  if (live && changes.length) execute(changes,state,false);
+  if (live && changes.length) {
+    save("preview",null);
+    execute(changes,state,false);
+    return changes.filter(function (c) { return c.verified; }).length;
+  }
 }
 
 function main(input) {
@@ -185,6 +223,7 @@ function main(input) {
   var cmd = (args[0] || "").toLowerCase();
   if (cmd === "help") {
     k.print("mallman [apply] [debug] [refresh] [override] [flagged] [key=value ...]");
+    k.print("mallman reject ITEM | accept ITEM | apply reviewed [override]");
     k.print("mallman rules | settings | set key=value ... | history | undo [apply]");
     k.print("mallman " + ruleCommands.join(" / ") + " ITEM [number]");
     return;
@@ -218,9 +257,37 @@ function main(input) {
     if (args.length > 2 || (args.length === 2 && args[1] !== "apply")) throw Error("Use undo [apply]");
     return restore(state,rules,args.length === 2);
   }
+  if (cmd === "reject" || cmd === "accept") {
+    var p = current();
+    requirePreview(p);
+    var it = resolve(args.slice(1).join(" ")), id = k.toInt(it);
+    var match = p.changes.filter(function (c) { return c.id === id; })[0];
+    if (!match) throw Error("Item is not in the proposed changes.");
+    match.rejected = cmd === "reject";
+    save("preview",p);
+    k.print((match.rejected ? "Rejected " : "Restored ") + it + " for this preview only.");
+    return;
+  }
+  if (args.indexOf("reviewed") >= 0) {
+    if (args.indexOf("apply") < 0 || args.some(function (a) {
+      return ["reviewed","apply","override"].indexOf(a) < 0;
+    })) throw Error("Use mallman apply reviewed [override]");
+    return reviewed(null,args.indexOf("override") >= 0);
+  }
   var overrides = args.filter(function (a) {
     return ["apply","debug","refresh","override","flagged"].indexOf(a) < 0;
   });
-  plan(args,rules,state,policy.options(settings,overrides));
+  var config = policy.options(settings,overrides);
+  if (args.indexOf("apply") >= 0) {
+    var prior = current();
+    if (prior && prior.changes.some(function (c) { return c.rejected; }))
+      throw Error("Pending rejections. Use mallman apply reviewed or start a new preview.");
+  } else if (args.indexOf("flagged") < 0) save("preview",null);
+  plan(args,rules,state,config);
 }
 exports.main = main;
+
+exports.settings = settings;
+exports.current = current;
+exports.valid = valid;
+exports.reviewed = reviewed;

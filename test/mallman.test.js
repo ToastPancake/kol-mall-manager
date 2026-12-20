@@ -49,6 +49,7 @@ const mock = {
 };
 const original = Module._load;
 Module._load = function(id,...rest){return id==="kolmafia"?mock:original.call(this,id,...rest);};
+const relay = require("../relay/relay_Mallman.js").main;
 const main = require("../scripts/mallman.js").main;
 Module._load = original;
 test.beforeEach(()=>{
@@ -91,4 +92,63 @@ test("persistent rules, settings and exclusions",()=>{
 test("lost rules fail closed",()=>{
   main("exclude 1");delete files["mallman-123-rules.json"];
   assert.throws(()=>main("apply"),/Missing saved/);
+});
+
+test("one-time rejection never becomes a permanent rule",()=>{
+  main("");main("reject seal tooth");
+  assert.throws(()=>main("apply"),/Pending/);
+  main("apply reviewed");
+  assert.equal(shop[1].old,10000); assert.equal(shop[2].old,15000);
+  assert.throws(()=>main("apply reviewed"),/Missing/);
+  main("");main("apply reviewed override"); assert.equal(shop[1].old,9000);
+});
+test("selection is locked to previewed targets and settings",()=>{
+  main("");shop[2].mall++;
+  assert.throws(()=>main("apply reviewed"),/changed/);
+  assert.equal(shop[1].old,10000);
+  main("set maxdrop=20");assert.throws(()=>main("apply reviewed"),/outdated/);
+});
+function page(form={}) {
+  let html;
+  Object.assign(mock,{myName:()=>"Tester",formFields:()=>form,write:x=>html=x});
+  relay();return html;
+}
+function hidden(html,name) {
+  return html.match(new RegExp('name="'+name+'" value="([^"]*)"'))[1].replaceAll("&quot;",'"');
+}
+test("relay shares settings and applies only checked rows",()=>{
+  const html=page({action:"preview",token:hidden(page(),"token")});
+  assert.match(html,/pick1/);
+  if (process.env.SNAPSHOT) require("fs").writeFileSync(process.env.SNAPSHOT,html);
+  const request={action:"apply",token:hidden(html,"token"),version:hidden(html,"version"),pick2:"yes"};
+  const result=page(request);
+  assert.match(result,/Verified 1 price/);assert.equal(shop[1].old,10000);
+  assert.equal(shop[2].old,15000);assert.match(page(request),/Page expired/);
+  const settingsPage=page();
+  const save={...cfg,action:"save",token:hidden(settingsPage,"token"),before:hidden(settingsPage,"before"),maxdrop:"15"};
+  assert.match(page(save),/Settings saved/);
+  assert.equal(JSON.parse(files["mallman-123-settings.json"]).maxdrop,15);
+});
+test("changed review and empty selection never submit a batch",()=>{
+  main("");const html=page();main("reject 1");
+  assert.match(page({action:"apply",token:hidden(html,"token"),version:hidden(html,"version"),pick1:"yes"}),/Preview changed/);
+  const updated=page();
+  assert.match(page({action:"apply",token:hidden(updated,"token"),version:hidden(updated,"version")}),/No changes selected/);
+  assert.equal(shop[1].old,10000);assert.equal(shop[2].old,10000);
+});
+test("relay selection updates totals and enforces the run cap",()=>{
+  main("runcap=2000");
+  const script=page().match(/<script>([\s\S]*?)<\/script>/)[1];
+  const nodes={all:{},summary:{},apply:{}};
+  const boxes=[2000,0].map(cut=>({checked:true,dataset:{cut}}));
+  require("node:vm").runInNewContext(script,{document:{
+    querySelectorAll:()=>boxes,getElementById:id=>nodes[id]
+  }});
+  assert.equal(nodes.apply.disabled,false);
+  boxes[0].checked=false;boxes[0].onchange();
+  assert.match(nodes.summary.textContent,/1 selected · 0 Meat/);
+  assert.equal(nodes.all.indeterminate,true);
+  nodes.all.checked=false;nodes.all.onchange();assert.equal(nodes.apply.disabled,true);
+  boxes[0].dataset.cut=2001;nodes.all.checked=true;nodes.all.onchange();
+  assert.equal(nodes.apply.disabled,true);
 });

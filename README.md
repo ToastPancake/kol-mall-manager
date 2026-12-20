@@ -13,7 +13,27 @@ For a private repository on Windows you can instead use authenticated Git in Pow
     git clone https://github.com/ToastPancake/kol-mall-manager.git "$HOME\kol-mall-manager"
     Copy-Item "$HOME\kol-mall-manager\scripts\*" .\scripts\ -Recurse -Force
 
-For manual updates run `git -C "$HOME\kol-mall-manager" pull --ff-only` and repeat the copy command. Keep both the entry script and the mallman subdirectory.
+    Copy-Item "$HOME\kol-mall-manager\relay\relay_Mallman.js" .\relay\ -Force
+
+For manual updates run `git -C "$HOME\kol-mall-manager" pull --ff-only` and repeat both copy commands. Keep both the entry script and the mallman subdirectory.
+
+## Relay browser and one-time rejections
+
+Choose **Mallman** from the relay browser script dropdown. The settings form edits the same seven per-character values as the gCLI. Saving settings does not submit any prices. Review again after changing settings or rules.
+
+Run `mallman` in the gCLI and open Mallman, or click **New preview**. Uncheck unwanted rows and click **Apply selected** to submit the rest immediately. The header checkbox toggles all rows. The summary tracks the gross cuts against the run cap. Flagged items cannot be selected. Checkbox edits apply only to this form submission and are lost on reload. Use the most recently loaded tab.
+
+For an entirely gCLI workflow, use one reject command per item.
+
+    mallman
+    mallman reject seal tooth
+    mallman reject shadow glass
+    mallman accept seal tooth
+    mallman apply reviewed
+
+Reject and accept take an exact name or numeric ID. They affect only the current preview. Plain apply refuses to run with pending rejections. Start a new preview to discard them. Reviewed application uses the preview's settings and rechecks the selected items, including prices, quantities, eligibility and gross cuts. If any selected proposal no longer matches, the batch stops before submission. The usual market cache lifetimes still apply.
+
+A preview expires after 15 minutes. A new ordinary preview replaces it. The daily guard applies to both interfaces. Use `mallman apply reviewed override` for an intentional second batch using gCLI selections. Relay checkbox edits do not carry over to this command.
 
 ## First run
 
@@ -23,7 +43,7 @@ For manual updates run `git -C "$HOME\kol-mall-manager" pull --ff-only` and repe
     mallman exclude Mr. Accessory
     mallman apply
 
-Only apply submits repricing. Each invocation builds a new plan. Review flagged items manually. The preview and apply commands can produce different results if the market or inventory changes. Run one instance at a time.
+Only apply submits repricing. Plain apply builds a new plan. Use apply reviewed for the saved selection. Review flagged items manually. The preview and apply commands can produce different results if the market or inventory changes. Run one instance at a time.
 
 - **debug** prints excluded and unchanged items too.
 - **flagged** shows only warnings and totals. Cannot combine with apply.
