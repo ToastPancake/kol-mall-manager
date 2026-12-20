@@ -25,17 +25,6 @@ function act(f) {
   var key = "mallmanRelayToken", expected = k.getProperty(key);
   if (!expected || f.token !== expected) throw Error("Page expired. Reload Mallman.");
   k.setProperty(key,"");
-  if (f.action === "save") {
-    if (f.before !== JSON.stringify(app.settings())) throw Error("Settings changed. Review the current values.");
-    var options = Object.keys(fields).map(function(key){
-      if (key === "undercutpct") {
-        if (!/^\d+(?:\.\d{1,2})?$/.test(f[key])) throw Error("Enter a percentage with up to two decimal places.");
-      } else if (!/^\d+$/.test(f[key])) throw Error("Enter a whole number for " + fields[key][0]);
-      return key + "=" + f[key];
-    });
-    app.main("set " + options.join(" "));
-    return "Settings saved for this character.";
-  }
   if (f.action !== "apply") throw Error("Unknown action.");
   var p = app.current();
   if (!app.valid(p) || f.version !== version(p)) throw Error("Preview changed or expired. Review it again.");
@@ -61,6 +50,7 @@ function main() {
   var cfg = app.settings(), p = app.current();
   var token = String(Date.now()) + "-" + Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2);
   k.setProperty("mallmanRelayToken",token);
+  k.setProperty("mallmanRelaySettings",JSON.stringify(cfg));
   function hidden(name,value) { return '<input type="hidden" name="'+name+'" value="'+esc(value)+'">'; }
   function form(action) {
     return '<form method="post" action="relay_Mallman.js">'+hidden("action",action)+hidden("token",token);
@@ -91,12 +81,12 @@ function main() {
       h.push('</details>');
     }
   }
-  h.push('</section><section id="settings"><h2>Pricing settings</h2><p>Saved per character. Changes require a new preview.</p>'+form("save")+hidden("before",JSON.stringify(cfg))+'<div class="grid">');
+  h.push('</section><section id="settings"><h2>Pricing settings</h2><p>Saved per character. Changes require a new preview.</p>'+'<form id="preferences" autocomplete="off" data-token="'+esc(token)+'" data-saved="'+esc(JSON.stringify(cfg))+'"><div class="grid">');
   Object.keys(fields).forEach(function(key){
     var a=fields[key];
     h.push('<label><b>'+a[0]+'</b> ('+a[1]+')<input type="number" required min="0" step="'+(key==="undercutpct"?"0.01":"1")+'" '+(a[1]==="%"?'max="100" ':'')+'name="'+key+'" value="'+cfg[key]+'"><small>'+a[2]+'</small></label>');
   });
-  h.push('</div><button>Save settings</button></form></section></main></body></html>');
+  h.push('</div><button id="save" type="submit" disabled>Save settings</button><p id="save-status" role="status"></p></form></section></main></body></html>');
   // Run network work in the ordinary CLI runtime. Nested relay requests
   // must never become the page returned to the user.
   h.splice(h.length-1,0,
@@ -107,6 +97,48 @@ function main() {
     'try{var response=await fetch("/KoLmafia/submitCommand",{method:"POST",body:new URLSearchParams({cmd:"call mallman.js",pwd:btn.dataset.pwd})});',
     'if(!response.ok)throw Error("HTTP "+response.status);await response.text();sessionStorage.setItem(key,btn.dataset.at);location.replace("relay_Mallman.js");}',
     'catch(e){status.textContent="Preview failed. Reload Mallman and check the gCLI. "+e;btn.disabled=false;}}})();</script>');
+  h.splice(h.length-1,0,
+    "<script id=\"settings-script\">(function(){",
+    "  var form=document.getElementById(\"preferences\"), button=document.getElementById(\"save\");",
+    "  var status=document.getElementById(\"save-status\"), saved=JSON.parse(form.dataset.saved);",
+    "  var names=Object.keys(saved), key=\"mallmanSettingsCheck\";",
+    "  var pending=sessionStorage.getItem(key);",
+    "  if(pending!==null){",
+    "    sessionStorage.removeItem(key);",
+    "    var wanted=JSON.parse(pending);",
+    "    var ok=names.every(function(name){return wanted[name]===saved[name];});",
+    "    status.className=ok?\"note\":\"error\";",
+    "    status.textContent=ok?\"Settings saved and verified.\":\"Settings did not match. Review the current values and check the gCLI for errors.\";",
+    "  }",
+    "  form.onsubmit=async function(event){",
+    "    event.preventDefault();",
+    "    if(button.disabled)return;",
+    "    button.disabled=true;",
+    "    status.className=\"\";",
+    "    status.textContent=\"Saving settings\u2026\";",
+    "    try{",
+    "      var values={},token=form.dataset.token;",
+    "      if(!/^[0-9]+-[a-z0-9]+$/.test(token))throw Error(\"Invalid page token.\");",
+    "      var args=names.map(function(name){",
+    "        var raw=form.elements[name].value;",
+    "        if(!/^[a-z]+$/.test(name)||!/^\\d+(?:\\.\\d{1,2})?$/.test(raw))throw Error(\"Invalid value for \"+name);",
+    "        values[name]=Number(raw);",
+    "        return name+\"=\"+raw;",
+    "      });",
+    "      var body=new URLSearchParams({cmd:\"call mallman.js relayset \"+token+\" \"+args.join(\" \"),pwd:document.getElementById(\"preview\").dataset.pwd});",
+    "      var response=await fetch(\"/KoLmafia/submitCommand\",{method:\"POST\",body:body});",
+    "      if(!response.ok)throw Error(\"HTTP \"+response.status);",
+    "      await response.text();",
+    "      sessionStorage.setItem(key,JSON.stringify(values));",
+    "      location.replace(\"relay_Mallman.js?check=\"+Date.now()+\"#settings\");",
+    "    }catch(e){",
+    "      status.className=\"error\";",
+    "      status.textContent=\"Could not verify settings. Reload Mallman and check the gCLI. \"+e;",
+    "      button.disabled=false;",
+    "    }",
+    "  };",
+    "  button.disabled=false;",
+    "})();</script>");
   k.write(h.join(""));
 }
 exports.main = main;

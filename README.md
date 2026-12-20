@@ -19,7 +19,7 @@ For manual updates run `git -C "$HOME\kol-mall-manager" pull --ff-only` and repe
 
 ## Relay browser and one-time rejections
 
-Choose **Mallman** from the relay browser script dropdown. The settings form edits the same nine per-character values as the gCLI. Saving settings does not submit any prices. Review again after changing settings or rules.
+Choose **Mallman** from the relay browser script dropdown. The settings form edits the same nine per-character values as the gCLI. **Save settings** uses KoLmafia’s command queue and returns to this section. The page shows **Settings saved and verified** only when all nine reloaded values match. Check them independently with `mallman settings`. If you edited another tab, reload before saving. Saving settings does not submit any prices. Review again after changing settings or rules.
 
 Run `mallman` in the gCLI and open Mallman, or click **New preview**. Uncheck unwanted rows and click **Apply selected** to submit the rest immediately. The header checkbox toggles only unflagged rows. The summary tracks the gross cuts against the run cap. Flagged prices start unchecked. Check each one individually to approve its warning, including a per-stack warning. The run cap remains in force. Blocked items without a valid target cannot be approved. Checkbox edits apply only to this form submission and are lost on reload. Use the most recently loaded tab.
 

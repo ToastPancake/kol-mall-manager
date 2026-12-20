@@ -254,6 +254,17 @@ function main(input) {
     return;
   }
   var settings = read("settings",{});
+  if (cmd === "relayset") {
+    // The browser carries only numeric options and a single-use page token.
+    var token = args[1], previous = policy.options(settings,[]);
+    if (!token || token !== k.getProperty("mallmanRelayToken") ||
+        JSON.stringify(previous) !== k.getProperty("mallmanRelaySettings"))
+      throw Error("Settings or page changed. Reload Mallman.");
+    k.setProperty("mallmanRelayToken","");
+    var next = policy.options(previous,args.slice(2));
+    save("settings",next);
+    return;
+  }
   if (cmd === "set" || cmd === "settings") {
     var cfg = policy.options(settings,args.slice(1));
     if (cmd === "set") save("settings",cfg);

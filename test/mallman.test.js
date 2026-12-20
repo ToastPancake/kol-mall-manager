@@ -125,7 +125,7 @@ function page(form={}) {
 function hidden(html,name) {
   return html.match(new RegExp('name="'+name+'" value="([^"]*)"'))[1].replaceAll("&quot;",'"');
 }
-test("relay shares settings and applies only checked rows",()=>{
+test("relay shares settings and applies only checked rows",async()=>{
   main("");const html=page();
   assert.match(html,/pick1/);
   if (process.env.SNAPSHOT) require("fs").writeFileSync(process.env.SNAPSHOT,html);
@@ -133,9 +133,7 @@ test("relay shares settings and applies only checked rows",()=>{
   const result=page(request);
   assert.match(result,/Verified 1 price/);assert.equal(shop[1].old,10000);
   assert.equal(shop[2].old,15000);assert.match(page(request),/Page expired/);
-  const settingsPage=page();
-  const save={...cfg,action:"save",token:hidden(settingsPage,"token"),before:hidden(settingsPage,"before"),maxdrop:"15"};
-  assert.match(page(save),/Settings saved/);
+  assert.match(await saveForm(page(),{maxdrop:"15"}),/Settings saved and verified/);
   assert.equal(JSON.parse(files["mallman-123-settings.json"]).maxdrop,15);
 });
 test("changed review and empty selection never submit a batch",()=>{
@@ -251,14 +249,57 @@ test("smaller undercut wins, relative amount rounds down and respects legal floo
   assert.throws(()=>policy.options({},["undercutpct=0.001"]));
   assert.throws(()=>policy.options({},["undercut=2.5"]));
 });
-test("relay saves fractional undercut and invalidates the previous review",()=>{
+test("relay saves fractional undercut and invalidates the previous review",async()=>{
   main("");const html=page();
   assert.match(html,/step="0.01" max="100" name="undercutpct"/);
-  const saved=page({...cfg,action:"save",token:hidden(html,"token"),before:hidden(html,"before"),
-    undercut:"50",undercutpct:"0.5"});
+  const saved=await saveForm(html,{undercut:"50",undercutpct:"0.5"});
   assert.match(saved,/Settings saved/);
   assert.throws(()=>main("apply reviewed"),/outdated/);
   main("");main("apply reviewed");
   assert.equal(shop[1].old,8956);
   assert.equal(shop[2].old,14951);
+});
+
+async function saveForm(html,edits,execute=main){
+  const storage=new Map();
+  let destination,prevented=false;
+  function render(markup){
+    const script=markup.match(/<script id="settings-script">([\s\S]*?)<\/script>/)[1];
+    const token=markup.match(/data-token="([^"]+)"/)[1];
+    const saved=markup.match(/data-saved="([^"]+)"/)[1].replaceAll("&quot;",'"');
+    const elements={};
+    for(const name of Object.keys(JSON.parse(saved))){
+      elements[name]={value:edits[name]??markup.match(new RegExp('name="'+name+'" value="([^"]*)"'))[1]};
+    }
+    const nodes={preferences:{dataset:{token,saved},elements},save:{disabled:true},
+      "save-status":{},preview:{dataset:{pwd:"mock"}}};
+    require("node:vm").runInNewContext(script,{
+      document:{getElementById:id=>nodes[id]},URLSearchParams,
+      sessionStorage:{getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},
+      location:{replace:url=>destination=url},
+      fetch:async(url,opts)=>{
+        assert.equal(url,"/KoLmafia/submitCommand");
+        assert.equal(opts.body.get("pwd"),"mock");
+        const command=opts.body.get("cmd");
+        assert.match(command,/^call mallman\.js relayset /);
+        execute(command.slice("call mallman.js ".length));
+        return {ok:true,text:async()=>'{"ignored":"command output"}'};
+      }
+    });
+    return nodes;
+  }
+  const nodes=render(html);
+  await nodes.preferences.onsubmit({preventDefault(){prevented=true;}});
+  assert.ok(prevented);
+  if(!destination)return nodes["save-status"].textContent;
+  assert.match(destination,/^relay_Mallman\.js\?check=\d+#settings$/);
+  return render(page())["save-status"].textContent;
+}
+test("HTTP success without a settings write does not report success",async()=>{
+  assert.match(await saveForm(page(),{maxdrop:"9"},()=>{}),/did not match/);
+});
+test("stale relay page cannot overwrite a newer CLI edit",async()=>{
+  const old=page();main("set maxdrop=19");
+  assert.match(await saveForm(old,{maxdrop:"22"}),/Settings or page changed/);
+  assert.equal(JSON.parse(files["mallman-123-settings.json"]).maxdrop,19);
 });
