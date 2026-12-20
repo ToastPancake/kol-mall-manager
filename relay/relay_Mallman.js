@@ -38,7 +38,7 @@ function act(f) {
   if (!app.valid(p) || f.version !== version(p)) throw Error("Preview changed or expired. Review it again.");
   var ids = p.changes.filter(function(c){return f["pick"+c.id] === "yes";})
     .map(function(c){return c.id;});
-  var count = app.reviewed(ids,false);
+  var count = app.reviewed(ids,f.override === "yes");
   if (count !== ids.length) throw Error("Verified " + count + " of " + ids.length + ". Check mallman history.");
   return "Verified " + count + " price changes. Unchecked items were left alone.";
 }
@@ -79,10 +79,13 @@ function main() {
         var name = esc(Item.get(c.id));
         h.push('<tr><td><input type="checkbox" class="pick" data-flag="'+(c.reason?'yes':'no')+'" name="pick'+c.id+'" value="yes" aria-label="'+name+'" data-cut="'+Math.max(0,c.old-c.target)*c.qty+'" '+(c.rejected?'':'checked')+'></td><td>'+name+'</td><td>'+num(c.qty)+'</td><td>'+num(c.old)+'</td><td>'+num(c.competitor)+'</td><td class="'+(c.old>c.target?'down':'up')+'"><b>'+num(c.target)+'</b></td><td>'+num(c.pg||"—")+'</td><td>'+num(c.volume)+'</td><td class="flag">'+esc(c.reason||"")+'</td></tr>');
       });
-      h.push('</tbody></table></div><div class="bar"><span id="summary"></span><button id="apply" type="button" disabled>Apply selected</button></div></form>',
+      h.push('</tbody></table></div>');
+      var until = app.guardUntil();
+      if (until) h.push('<p class="note">Another live batch is guarded until '+new Date(until).toISOString().slice(0,16).replace("T"," ")+' UTC. <label><input id="override" name="override" value="yes" type="checkbox"> Override the 24-hour guard for this batch only</label></p>');
+      h.push('<p>Save selection shares these checkboxes with the gCLI without changing prices.</p><div class="bar"><button id="share" type="button">Save selection</button><span id="summary"></span><button id="apply" type="button" disabled>Apply selected</button></div></form>',
         '<script>(function(){var boxes=Array.from(document.querySelectorAll(".pick")),all=document.getElementById("all"),cap='+p.cfg.runcap+';',
-        'var safe=boxes.filter(b=>b.dataset.flag!=="yes");all.disabled=!safe.length;function update(){var chosen=boxes.filter(b=>b.checked),n=chosen.length,cut=chosen.reduce((t,b)=>t+Number(b.dataset.cut),0);all.checked=safe.length>0&&safe.every(b=>b.checked);all.indeterminate=safe.some(b=>b.checked)&&!all.checked;',
-        'document.getElementById("summary").textContent=n+" selected · "+cut.toLocaleString()+" Meat in cuts / "+cap.toLocaleString()+" allowed";document.getElementById("apply").disabled=!n||cut>cap;}',
+        'var safe=boxes.filter(b=>b.dataset.flag!=="yes");all.disabled=!safe.length;var guard=document.getElementById("override");if(guard)guard.onchange=update;function update(){var chosen=boxes.filter(b=>b.checked),n=chosen.length,cut=chosen.reduce((t,b)=>t+Number(b.dataset.cut),0);all.checked=safe.length>0&&safe.every(b=>b.checked);all.indeterminate=safe.some(b=>b.checked)&&!all.checked;',
+        'document.getElementById("summary").textContent=n+" selected · "+cut.toLocaleString()+" Meat in cuts / "+cap.toLocaleString()+" allowed";document.getElementById("apply").disabled=!n||cut>cap||!!(guard&&!guard.checked);}',
         'all.onchange=function(){safe.forEach(b=>b.checked=all.checked);update()};boxes.forEach(b=>b.onchange=update);update()})();</script>');
     } else h.push("<p>No eligible price changes.</p>");
     if (p.warnings.length) {
@@ -164,16 +167,19 @@ function main() {
     "  if(!form)return;",
     "  var button=document.getElementById(\"apply\");",
     "  form.onsubmit=function(e){e.preventDefault();};",
-    "  button.onclick=async function(){",
-    "    if(button.disabled)return;",
+    '  var share=document.getElementById("share"),guard=document.getElementById("override");',
+    '  if(share)share.onclick=function(){return submit(true);};',
+    '  button.onclick=function(){return submit(false);};',
+    '  async function submit(saving){',
+    "    if(!saving&&button.disabled)return;",
     "    var mask=Array.from(form.querySelectorAll(\".pick\")).map(b=>b.checked?\"1\":\"0\").join(\"\");",
     "    var token=form.elements.token.value;",
-    "    if(!mask.includes(\"1\")||!/^[0-9]+-[a-z0-9]+$/.test(token))return;",
+    "    if(!saving&&!mask.includes(\"1\")||!/^[0-9]+-[a-z0-9]+$/.test(token))return;",
     "    document.querySelectorAll(\"button,input\").forEach(b=>b.disabled=true);",
-    "    status.textContent=\"Rechecking selected prices and verifying changes\u2026\";",
+    "    status.textContent=saving?\"Saving selection…\":\"Rechecking selected prices and verifying changes\u2026\";",
     "    try{",
     "      sessionStorage.setItem(key,token);",
-    "      var body=new URLSearchParams({cmd:\"call mallman.js relayapply \"+token+\" \"+mask,pwd:document.getElementById(\"preview\").dataset.pwd});",
+    "      var body=new URLSearchParams({cmd:\"call mallman.js relayapply \"+token+\" \"+mask+(saving?\" save\":guard&&guard.checked?\" override\":\"\"),pwd:document.getElementById(\"preview\").dataset.pwd});",
     "      var response=await fetch(\"/KoLmafia/submitCommand\",{method:\"POST\",body:body});",
     "      if(!response.ok)throw Error(\"HTTP \"+response.status);",
     "      await response.text();",

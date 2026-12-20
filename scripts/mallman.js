@@ -265,12 +265,21 @@ function main(input) {
       requirePreview(preview);
       var revision = preview.at + "-" + preview.changes.filter(function(c){return c.rejected;})
         .map(function(c){return c.id;}).join("-");
-      if (revision !== k.getProperty("mallmanRelayVersion") || args.length !== 3 ||
+      if (revision !== k.getProperty("mallmanRelayVersion") || (args.length !== 3 &&
+          !(args.length === 4 && (args[3] === "override" || args[3] === "save"))) ||
           !/^[01]+$/.test(mask) || mask.length !== preview.changes.length)
         throw Error("Selection or preview changed. Preview again.");
       var ids = preview.changes.filter(function(c,i){return mask.charAt(i)==="1";})
         .map(function(c){return c.id;});
-      var verified = reviewed(ids,false);
+      preview.changes.forEach(function(c,i){ c.rejected = mask.charAt(i) !== "1"; });
+      save("preview",preview);
+      if (args[3] === "save") {
+        receipt.ok = true;
+        receipt.message = "Saved " + ids.length + " selections for mallman apply reviewed. Store unchanged.";
+        k.setProperty("mallmanReceipt",JSON.stringify(receipt));
+        return;
+      }
+      var verified = reviewed(ids,args[3] === "override");
       receipt.ok = verified === ids.length;
       receipt.message = "Verified " + verified + " of " + ids.length + " selected price changes." +
         (receipt.ok ? "" : " Check mallman history before retrying.");
@@ -345,3 +354,8 @@ exports.settings = settings;
 exports.current = current;
 exports.valid = valid;
 exports.reviewed = reviewed;
+
+exports.guardUntil = function() {
+  var last = read("state",{}).last;
+  return last && last + DAY > Date.now() ? last + DAY : 0;
+};

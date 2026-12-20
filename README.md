@@ -21,7 +21,7 @@ For manual updates run `git -C "$HOME\kol-mall-manager" pull --ff-only` and repe
 
 Choose **Mallman** from the relay browser script dropdown. The settings form edits the same nine per-character values as the gCLI. **Save settings** uses KoLmafia’s command queue and returns to this section. The page shows **Settings saved and verified** only when all nine reloaded values match. Check them independently with `mallman settings`. If you edited another tab, reload before saving. Saving settings does not submit any prices. Review again after changing settings or rules.
 
-Run `mallman` in the gCLI and open Mallman, or click **New preview**. Uncheck unwanted rows and click **Apply selected** to submit the rest immediately. The header checkbox toggles only unflagged rows. The summary tracks the gross cuts against the run cap. Flagged prices start unchecked. Check each one individually to approve its warning, including a per-stack warning. The run cap remains in force. Blocked items without a valid target cannot be approved. Checkbox edits apply only to this form submission and are lost on reload. Use the most recently loaded tab.
+Run `mallman` in the gCLI and open Mallman, or click **New preview**. Uncheck unwanted rows and click **Apply selected** to submit the rest immediately. The header checkbox toggles only unflagged rows. The summary tracks the gross cuts against the run cap. Flagged prices start unchecked. Check each one individually to approve its warning, including a per-stack warning. The run cap remains in force. Blocked items without a valid target cannot be approved. Click **Save selection** to share checkbox edits with the gCLI without changing prices. Unsaved edits are lost on reload. Use the most recently loaded tab.
 
 For an entirely gCLI workflow, use one reject command per item.
 
@@ -33,7 +33,7 @@ For an entirely gCLI workflow, use one reject command per item.
 
 Reject and accept take an exact name or numeric ID. They affect only the current preview. Use `mallman accept ITEM` to approve a flagged proposal and `mallman apply reviewed` to submit it. Plain apply refuses to run with pending rejections or explicit approvals. Start a new preview to discard them. Reviewed application uses the preview's settings and rechecks the selected items, including prices, quantities, eligibility and gross cuts. If any selected proposal no longer matches, the batch stops before submission. Each selected item gets a fresh rival search. Pricegun uses its normal cache.
 
-A preview expires after 15 minutes. A new ordinary preview replaces it. The daily guard applies to both interfaces. Use `mallman apply reviewed override` for an intentional second batch using gCLI selections. Relay checkbox edits do not carry over to this command.
+A preview expires after 15 minutes. A new ordinary preview replaces it. The daily guard applies to both interfaces. Use `mallman apply reviewed override` for an intentional second batch using gCLI selections. In the browser, check **Override the 24-hour guard** and click **Apply selected**. To switch to the gCLI, first click **Save selection**. Plain `mallman apply override` starts a fresh live scan and does not use the reviewed selection.
 
 ## First run
 

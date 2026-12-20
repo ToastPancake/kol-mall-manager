@@ -372,3 +372,20 @@ test("queued apply reports stale selections and changed listings",()=>{
   assert.equal(JSON.parse(prefs.mallmanReceipt).ok,false);
   assert.equal(shop[2].old,10000);
 });
+test("browser override applies only selected rows during the guard",()=>{
+  main("apply");shop[1].mall=11000;shop[2].mall=16000;main("");
+  const html=page();
+  assert.match(html,/id="override"/);
+  main("relayapply "+hidden(html,"token")+" 01 override");
+  assert.equal(shop[1].old,9000);assert.equal(shop[2].old,16000);
+  assert.equal(JSON.parse(prefs.mallmanReceipt).ok,true);
+  assert.throws(()=>main("apply"),/24 hours/);
+});
+test("save selection transfers checked rows to reviewed CLI override",()=>{
+  main("apply");shop[1].mall=11000;shop[2].mall=16000;main("");
+  main("relayapply "+hidden(page(),"token")+" 10 save");
+  assert.equal(shop[1].old,9000);
+  assert.throws(()=>main("apply reviewed"),/24 hours/);
+  main("apply reviewed override");
+  assert.equal(shop[1].old,11000);assert.equal(shop[2].old,15000);
+});
