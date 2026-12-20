@@ -303,3 +303,19 @@ test("stale relay page cannot overwrite a newer CLI edit",async()=>{
   assert.match(await saveForm(old,{maxdrop:"22"}),/Settings or page changed/);
   assert.equal(JSON.parse(files["mallman-123-settings.json"]).maxdrop,19);
 });
+test("Save and status exist before the inline script runs, with and without a preview",()=>{
+  for(const html of [page(),(main(""),page())]){
+    const before=html.split('<script id="settings-script">')[0];
+    assert.ok(before.includes('<button id="save" type="submit">'),"Save must be present and enabled");
+    assert.ok(before.includes('id="save-status"'));
+    assert.ok(before.indexOf('</form>',before.indexOf('id="preferences"'))>0);
+  }
+});
+test("native Save fallback validates, persists, and rejects repeat submissions",()=>{
+  const html=page(), token=html.match(/data-token="([^"]+)"/)[1];
+  const form={...cfg,action:"save",token,undercut:"42",undercutpct:"0.75"};
+  assert.match(page(form),/Settings saved and verified/);
+  assert.equal(JSON.parse(files["mallman-123-settings.json"]).undercutpct,0.75);
+  assert.match(page(form),/Page expired/);
+  assert.equal(shop[1].old,10000);
+});
